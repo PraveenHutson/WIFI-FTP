@@ -3,6 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const url = require('url');
 const os = require('os');
+const crypto = require('crypto');
 
 let QRCode = null;
 try {
@@ -100,6 +101,29 @@ class WebServer {
     });
   }
 
+  isLocalRequest(req) {
+    const addr = req.socket?.remoteAddress || '';
+    return addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1';
+  }
+
+  getAuthToken() {
+    return crypto
+      .createHash('sha256')
+      .update(`${this.ftpServer.user}:${this.ftpServer.password}:matrixwifi`)
+      .digest('hex');
+  }
+
+  isAuthorized(req, parsedUrl) {
+    if (this.ftpServer.anonymous || this.isLocalRequest(req)) return true;
+    const expected = this.getAuthToken();
+    const cookieHeader = req.headers.cookie || '';
+    const cookieMatch = cookieHeader.match(/(?:^|;\s*)matrix_token=([a-f0-9]+)/i);
+    if (cookieMatch && cookieMatch[1] === expected) return true;
+    const queryToken = parsedUrl?.searchParams?.get('token');
+    if (queryToken && queryToken === expected) return true;
+    return false;
+  }
+
   handleRequest(req, res) {
     const parsedUrl = new URL(req.url, 'http://localhost');
     const pathname = parsedUrl.pathname;
@@ -112,6 +136,62 @@ class WebServer {
     if (req.method === 'OPTIONS') {
       res.writeHead(204);
       res.end();
+      return;
+    }
+
+    // Login endpoint for remote password authentication
+    if (pathname === '/api/login' && req.method === 'POST') {
+      let body = '';
+      req.on('data', chunk => body += chunk);
+      req.on('end', () => {
+        try {
+          const { user, password } = JSON.parse(body || '{}');
+          if (user === this.ftpServer.user && password === this.ftpServer.password) {
+            const token = this.getAuthToken();
+            res.writeHead(200, {
+              'Content-Type': 'application/json',
+              'Set-Cookie': `matrix_token=${token}; Path=/; SameSite=Lax`
+            });
+            return res.end(JSON.stringify({ success: true, token }));
+          }
+          res.writeHead(401, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ success: false, error: 'Invalid username or password' }));
+        } catch (e) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ success: false, error: e.message }));
+        }
+      });
+      return;
+    }
+
+    if (pathname === '/api/logout' && req.method === 'POST') {
+      res.writeHead(200, {
+        'Content-Type': 'application/json',
+        'Set-Cookie': 'matrix_token=; Path=/; Max-Age=0; SameSite=Lax'
+      });
+      return res.end(JSON.stringify({ success: true }));
+    }
+
+    // API Routes
+    if (pathname === '/api/status' && req.method === 'GET') {
+      const authorized = this.isAuthorized(req, parsedUrl);
+      const status = this.ftpServer.getStatus();
+      status.webPort = this.port;
+      status.hasPassword = Boolean(this.ftpServer.password && this.ftpServer.password.length > 0);
+      status.authRequired = !authorized;
+      status.isLocal = this.isLocalRequest(req);
+      if (!authorized) {
+        status.activeClients = [];
+        status.rootDir = '';
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(status));
+      return;
+    }
+
+    if (pathname.startsWith('/api/') && !this.isAuthorized(req, parsedUrl)) {
+      res.writeHead(401, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Authentication required', authRequired: true }));
       return;
     }
 
@@ -129,15 +209,6 @@ class WebServer {
       req.on('close', () => {
         this.sseClients.delete(res);
       });
-      return;
-    }
-
-    // API Routes
-    if (pathname === '/api/status' && req.method === 'GET') {
-      const status = this.ftpServer.getStatus();
-      status.webPort = this.port;
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify(status));
       return;
     }
 
@@ -214,12 +285,15 @@ class WebServer {
       req.on('end', async () => {
         try {
           const config = JSON.parse(body);
+          const newPort = config.port ? parseInt(config.port, 10) : this.ftpServer.port;
+          const portChanged = newPort !== this.ftpServer.port;
           const wasRunning = this.ftpServer.isRunning;
-          if (wasRunning) {
+
+          if (portChanged && wasRunning) {
             await this.ftpServer.stop();
           }
 
-          if (config.port) this.ftpServer.port = parseInt(config.port, 10);
+          if (config.port) this.ftpServer.port = newPort;
           if (config.rootDir) {
             this.ftpServer.rootDir = path.resolve(config.rootDir);
             if (!fs.existsSync(this.ftpServer.rootDir)) {
@@ -227,11 +301,13 @@ class WebServer {
             }
           }
           if (config.user !== undefined) this.ftpServer.user = config.user;
-          if (config.password !== undefined) this.ftpServer.password = config.password;
+          if (config.password !== undefined && config.password !== '' && config.password !== '••••••••') {
+            this.ftpServer.password = config.password;
+          }
           if (config.anonymous !== undefined) this.ftpServer.anonymous = Boolean(config.anonymous);
           if (config.readOnly !== undefined) this.ftpServer.readOnly = Boolean(config.readOnly);
 
-          if (wasRunning) {
+          if (portChanged && wasRunning) {
             await this.ftpServer.start();
           }
 
@@ -377,6 +453,67 @@ class WebServer {
           ftpRoot: this.ftpServer.rootDir
         }));
       });
+      return;
+    }
+
+    // Web File Manager: Media Preview (Images, Video Range streaming, Audio, PDF, Text)
+    if ((pathname === '/api/preview' || pathname === '/api/thumb') && req.method === 'GET') {
+      const filePath = parsedUrl.searchParams.get('file') || '';
+      try {
+        if (fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
+          const ext = path.extname(filePath).toLowerCase();
+          const mimeMap = {
+            '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png',
+            '.gif': 'image/gif', '.webp': 'image/webp', '.bmp': 'image/bmp', '.svg': 'image/svg+xml',
+            '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.webm': 'video/webm',
+            '.mov': 'video/quicktime', '.mkv': 'video/x-matroska', '.3gp': 'video/3gpp',
+            '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.m4a': 'audio/mp4', '.ogg': 'audio/ogg',
+            '.pdf': 'application/pdf', '.txt': 'text/plain; charset=utf-8', '.log': 'text/plain; charset=utf-8'
+          };
+          const mime = mimeMap[ext] || 'application/octet-stream';
+
+          if (pathname === '/api/thumb' && !mime.startsWith('image/')) {
+            res.writeHead(404);
+            return res.end();
+          }
+
+          const stat = fs.statSync(filePath);
+          const total = stat.size;
+          const range = req.headers.range;
+
+          if (range) {
+            const match = range.match(/bytes=(\d*)-(\d*)/);
+            const start = match && match[1] ? parseInt(match[1], 10) : 0;
+            const end = match && match[2] ? Math.min(parseInt(match[2], 10), total - 1) : total - 1;
+            if (start >= total || start > end) {
+              res.writeHead(416, { 'Content-Range': `bytes */${total}` });
+              return res.end();
+            }
+            res.writeHead(206, {
+              'Content-Range': `bytes ${start}-${end}/${total}`,
+              'Accept-Ranges': 'bytes',
+              'Content-Length': (end - start) + 1,
+              'Content-Type': mime,
+              'Content-Disposition': 'inline',
+              'Cache-Control': 'public, max-age=3600'
+            });
+            fs.createReadStream(filePath, { start, end }).pipe(res);
+            return;
+          }
+
+          res.writeHead(200, {
+            'Content-Type': mime,
+            'Content-Length': total,
+            'Accept-Ranges': 'bytes',
+            'Content-Disposition': 'inline',
+            'Cache-Control': 'public, max-age=3600'
+          });
+          fs.createReadStream(filePath).pipe(res);
+          return;
+        }
+      } catch (e) {}
+      res.writeHead(404, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'File not found or not accessible' }));
       return;
     }
 

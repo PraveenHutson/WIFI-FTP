@@ -1,6 +1,9 @@
 package com.matrixwifi.server
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.media.MediaMetadataRetriever
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
@@ -14,12 +17,15 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.InputStream
 import java.io.OutputStream
+import java.io.RandomAccessFile
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.URLDecoder
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
+import java.util.Locale
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
@@ -114,6 +120,57 @@ class KotlinWebServer(
             val queryString = if (qIdx >= 0) fullTarget.substring(qIdx + 1) else ""
             val params = parseQuery(queryString)
 
+            if (pathname == "/api/login" && method == "POST") {
+                val bodyStr = String(readRequestBody(rawIn, headers), StandardCharsets.UTF_8)
+                val body = JSONObject(bodyStr.ifBlank { "{}" })
+                val u = body.optString("user", "")
+                val pw = body.optString("password", "")
+                if (u == ftpServer.username && pw == ftpServer.password) {
+                    val token = getAuthToken()
+                    val jsonBytes = JSONObject().put("success", true).put("token", token).toString().toByteArray(StandardCharsets.UTF_8)
+                    val hdr = (
+                        "HTTP/1.1 200 OK\r\n" +
+                        "Content-Type: application/json; charset=utf-8\r\n" +
+                        "Content-Length: ${jsonBytes.size}\r\n" +
+                        "Set-Cookie: matrix_token=$token; Path=/; SameSite=Lax\r\n" +
+                        "Access-Control-Allow-Origin: *\r\n" +
+                        "Connection: close\r\n\r\n"
+                    ).toByteArray(StandardCharsets.UTF_8)
+                    out.write(hdr)
+                    out.write(jsonBytes)
+                    out.flush()
+                } else {
+                    sendJson(out, 401, JSONObject().put("success", false).put("error", "Invalid username or password"))
+                }
+                return
+            }
+
+            if (pathname == "/api/logout" && method == "POST") {
+                val jsonBytes = JSONObject().put("success", true).toString().toByteArray(StandardCharsets.UTF_8)
+                val hdr = (
+                    "HTTP/1.1 200 OK\r\n" +
+                    "Content-Type: application/json; charset=utf-8\r\n" +
+                    "Content-Length: ${jsonBytes.size}\r\n" +
+                    "Set-Cookie: matrix_token=; Path=/; Max-Age=0; SameSite=Lax\r\n" +
+                    "Access-Control-Allow-Origin: *\r\n" +
+                    "Connection: close\r\n\r\n"
+                ).toByteArray(StandardCharsets.UTF_8)
+                out.write(hdr)
+                out.write(jsonBytes)
+                out.flush()
+                return
+            }
+
+            if (pathname == "/api/status" && method == "GET") {
+                sendJson(out, 200, buildStatusJson(socket, headers, params))
+                return
+            }
+
+            if (pathname.startsWith("/api/") && !isAuthorized(socket, headers, params)) {
+                sendJson(out, 401, JSONObject().put("error", "Authentication required").put("authRequired", true))
+                return
+            }
+
             if (pathname == "/api/events") {
                 val hdr = (
                     "HTTP/1.1 200 OK\r\n" +
@@ -171,30 +228,33 @@ class KotlinWebServer(
 
                 pathname == "/api/start" && method == "POST" -> {
                     ftpServer.start()
-                    sendJson(out, 200, JSONObject().put("success", true).put("status", buildStatusJson()))
+                    sendJson(out, 200, JSONObject().put("success", true).put("status", buildStatusJson(socket, headers, params)))
                 }
 
                 pathname == "/api/stop" && method == "POST" -> {
                     ftpServer.stop()
-                    sendJson(out, 200, JSONObject().put("success", true).put("status", buildStatusJson()))
+                    sendJson(out, 200, JSONObject().put("success", true).put("status", buildStatusJson(socket, headers, params)))
                 }
 
                 pathname == "/api/config" && method == "POST" -> {
                     val bodyStr = String(readRequestBody(rawIn, headers), StandardCharsets.UTF_8)
                     val cfg = JSONObject(bodyStr)
+                    val newPort = if (cfg.has("port")) cfg.optInt("port", ftpServer.port) else ftpServer.port
+                    val portChanged = newPort != ftpServer.port
                     val wasRunning = ftpServer.isRunning()
-                    if (wasRunning) ftpServer.stop()
-                    if (cfg.has("port")) ftpServer.port = cfg.optInt("port", ftpServer.port)
+                    if (portChanged && wasRunning) ftpServer.stop()
+                    if (cfg.has("port")) ftpServer.port = newPort
                     if (cfg.has("rootDir")) ftpServer.rootDir = cfg.optString("rootDir", ftpServer.rootDir)
                     if (cfg.has("user")) ftpServer.username = cfg.optString("user", ftpServer.username)
                     if (cfg.has("password")) {
                         val pw = cfg.optString("password", "")
-                        if (pw != "••••••••") ftpServer.password = pw
+                        if (pw.isNotEmpty() && pw != "••••••••") ftpServer.password = pw
                     }
                     if (cfg.has("anonymous")) ftpServer.allowAnonymous = cfg.optBoolean("anonymous", ftpServer.allowAnonymous)
                     if (cfg.has("readOnly")) ftpServer.readOnly = cfg.optBoolean("readOnly", ftpServer.readOnly)
-                    if (wasRunning) ftpServer.start()
-                    sendJson(out, 200, JSONObject().put("success", true).put("status", buildStatusJson()))
+                    ftpServer.savePrefs()
+                    if (portChanged && wasRunning) ftpServer.start()
+                    sendJson(out, 200, JSONObject().put("success", true).put("status", buildStatusJson(socket, headers, params)))
                 }
 
                 pathname == "/api/set-ftp-root" && method == "POST" -> {
@@ -204,6 +264,7 @@ class KotlinWebServer(
                     val dirFile = File(newRoot)
                     if (newRoot.isNotEmpty() && dirFile.exists()) {
                         ftpServer.rootDir = dirFile.absolutePath
+                        ftpServer.savePrefs()
                         sendJson(out, 200, JSONObject().put("success", true).put("rootDir", ftpServer.rootDir))
                     } else {
                         sendJson(out, 400, JSONObject().put("error", "Folder does not exist"))
@@ -302,6 +363,35 @@ class KotlinWebServer(
                     })
                 }
 
+                pathname == "/api/thumb" && method == "GET" -> {
+                    val targetFile = File(params["file"] ?: "")
+                    val thumbBytes = if (targetFile.exists() && targetFile.isFile) generateMediaThumbnail(targetFile) else null
+                    if (thumbBytes != null) {
+                        val hdr = (
+                            "HTTP/1.1 200 OK\r\n" +
+                            "Content-Type: image/jpeg\r\n" +
+                            "Content-Length: ${thumbBytes.size}\r\n" +
+                            "Cache-Control: public, max-age=3600\r\n" +
+                            "Access-Control-Allow-Origin: *\r\n" +
+                            "Connection: close\r\n\r\n"
+                        ).toByteArray(StandardCharsets.UTF_8)
+                        out.write(hdr)
+                        out.write(thumbBytes)
+                        out.flush()
+                    } else {
+                        sendHeaders(out, 404, "Not Found", "text/plain", 0)
+                    }
+                }
+
+                pathname == "/api/preview" && method == "GET" -> {
+                    val targetFile = File(params["file"] ?: "")
+                    if (targetFile.exists() && targetFile.isFile) {
+                        streamInlineWithRange(out, targetFile, headers["range"])
+                    } else {
+                        sendJson(out, 404, JSONObject().put("error", "File not found"))
+                    }
+                }
+
                 pathname == "/api/download" && method == "GET" -> {
                     val fileParam = params["file"] ?: ""
                     val targetFile = File(fileParam)
@@ -357,22 +447,50 @@ class KotlinWebServer(
         }
     }
 
-    private fun buildStatusJson(): JSONObject {
+    private fun isLocalRequest(socket: Socket): Boolean {
+        return try {
+            socket.inetAddress?.isLoopbackAddress == true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun getAuthToken(): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest("${ftpServer.username}:${ftpServer.password}:matrixwifi".toByteArray(StandardCharsets.UTF_8))
+        return digest.joinToString("") { "%02x".format(it) }
+    }
+
+    private fun isAuthorized(socket: Socket, headers: Map<String, String>, params: Map<String, String>): Boolean {
+        if (ftpServer.allowAnonymous || isLocalRequest(socket)) return true
+        val expected = getAuthToken()
+        val cookie = headers["cookie"] ?: ""
+        val match = Regex("(?:^|;\\s*)matrix_token=([a-f0-9]+)", RegexOption.IGNORE_CASE).find(cookie)
+        if (match != null && match.groupValues[1] == expected) return true
+        if (params["token"] == expected) return true
+        return false
+    }
+
+    private fun buildStatusJson(socket: Socket, headers: Map<String, String>, params: Map<String, String>): JSONObject {
+        val authorized = isAuthorized(socket, headers, params)
+        val isLocal = isLocalRequest(socket)
         val ipsArr = JSONArray()
         for (ip in NetworkUtils.getNetworkIps()) {
             ipsArr.put(JSONObject().put("name", ip.name).put("address", ip.address))
         }
         val clientsArr = JSONArray()
-        for (c in ftpServer.getActiveClients()) {
-            clientsArr.put(JSONObject().apply {
-                put("id", c.id)
-                put("remoteAddress", c.remoteAddress)
-                put("remotePort", c.remotePort)
-                put("connectedAt", c.connectedAt)
-                put("authenticated", c.authenticated)
-                put("user", c.user)
-                put("currentDir", c.currentDir)
-            })
+        if (authorized) {
+            for (c in ftpServer.getActiveClients()) {
+                clientsArr.put(JSONObject().apply {
+                    put("id", c.id)
+                    put("remoteAddress", c.remoteAddress)
+                    put("remotePort", c.remotePort)
+                    put("connectedAt", c.connectedAt)
+                    put("authenticated", c.authenticated)
+                    put("user", c.user)
+                    put("currentDir", c.currentDir)
+                })
+            }
         }
         val drivesKeys = JSONArray()
         for (v in NetworkUtils.getStorageVolumes(context)) {
@@ -386,12 +504,15 @@ class KotlinWebServer(
             put("isRunning", ftpServer.isRunning())
             put("port", ftpServer.port)
             put("webPort", port)
-            put("rootDir", ftpServer.rootDir)
+            put("rootDir", if (authorized) ftpServer.rootDir else "")
             put("multiDrive", true)
             put("platform", "android")
             put("drives", drivesKeys)
             put("user", ftpServer.username)
+            put("hasPassword", ftpServer.password.isNotEmpty())
             put("anonymous", ftpServer.allowAnonymous)
+            put("authRequired", !authorized)
+            put("isLocal", isLocal)
             put("readOnly", ftpServer.readOnly)
             put("bytesUploaded", ftpServer.bytesUploaded.get())
             put("bytesDownloaded", ftpServer.bytesDownloaded.get())
@@ -562,6 +683,143 @@ class KotlinWebServer(
             c = input.read()
         }
         return sb.toString()
+    }
+
+    private fun mimeForFile(name: String): String {
+        val ext = name.substringAfterLast('.', "").lowercase(Locale.US)
+        return when (ext) {
+            "jpg", "jpeg" -> "image/jpeg"
+            "png" -> "image/png"
+            "gif" -> "image/gif"
+            "webp" -> "image/webp"
+            "bmp" -> "image/bmp"
+            "svg" -> "image/svg+xml"
+            "mp4", "m4v" -> "video/mp4"
+            "webm" -> "video/webm"
+            "mov" -> "video/quicktime"
+            "mkv" -> "video/x-matroska"
+            "3gp" -> "video/3gpp"
+            "mp3" -> "audio/mpeg"
+            "wav" -> "audio/wav"
+            "m4a" -> "audio/mp4"
+            "ogg" -> "audio/ogg"
+            "pdf" -> "application/pdf"
+            "txt", "log", "md", "json" -> "text/plain; charset=utf-8"
+            else -> "application/octet-stream"
+        }
+    }
+
+    private fun generateMediaThumbnail(file: File): ByteArray? {
+        val ext = file.name.substringAfterLast('.', "").lowercase(Locale.US)
+        val isImage = ext in listOf("jpg", "jpeg", "png", "webp", "bmp", "gif")
+        val isVideo = ext in listOf("mp4", "m4v", "mkv", "mov", "webm", "3gp")
+        if (!isImage && !isVideo) return null
+
+        var bitmap: Bitmap? = null
+        try {
+            if (isImage) {
+                val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(file.absolutePath, opts)
+                var sample = 1
+                val maxDim = 320
+                while (opts.outWidth / sample > maxDim || opts.outHeight / sample > maxDim) {
+                    sample *= 2
+                }
+                val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
+                bitmap = BitmapFactory.decodeFile(file.absolutePath, decodeOpts)
+            } else {
+                val retriever = MediaMetadataRetriever()
+                try {
+                    retriever.setDataSource(file.absolutePath)
+                    bitmap = retriever.getFrameAtTime(1_000_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                        ?: retriever.getFrameAtTime(0L)
+                } finally {
+                    try { retriever.release() } catch (_: Exception) {}
+                }
+            }
+
+            val bmp = bitmap ?: return null
+            val maxSide = maxOf(bmp.width, bmp.height)
+            val finalBmp = if (maxSide > 320) {
+                val scale = 320f / maxSide.toFloat()
+                Bitmap.createScaledBitmap(bmp, maxOf(1, (bmp.width * scale).toInt()), maxOf(1, (bmp.height * scale).toInt()), true)
+            } else bmp
+
+            val baos = ByteArrayOutputStream()
+            finalBmp.compress(Bitmap.CompressFormat.JPEG, 76, baos)
+            if (finalBmp !== bmp) finalBmp.recycle()
+            bmp.recycle()
+            return baos.toByteArray()
+        } catch (_: Exception) {
+            try { bitmap?.recycle() } catch (_: Exception) {}
+            return null
+        }
+    }
+
+    private fun streamInlineWithRange(out: OutputStream, file: File, rangeHeader: String?) {
+        val total = file.length()
+        val mime = mimeForFile(file.name)
+        var start = 0L
+        var end = if (total > 0) total - 1 else 0L
+        var isPartial = false
+
+        if (!rangeHeader.isNullOrBlank() && rangeHeader.startsWith("bytes=") && total > 0) {
+            val spec = rangeHeader.removePrefix("bytes=").substringBefore(',').trim()
+            val dash = spec.indexOf('-')
+            if (dash >= 0) {
+                val startPart = spec.substring(0, dash).trim()
+                val endPart = spec.substring(dash + 1).trim()
+                if (startPart.isNotEmpty()) {
+                    start = startPart.toLongOrNull() ?: 0L
+                    end = if (endPart.isNotEmpty()) minOf(endPart.toLongOrNull() ?: (total - 1), total - 1) else (total - 1)
+                } else if (endPart.isNotEmpty()) {
+                    val suffix = endPart.toLongOrNull() ?: 0L
+                    start = maxOf(0L, total - suffix)
+                    end = total - 1
+                }
+                isPartial = true
+            }
+        }
+
+        if (total > 0 && (start >= total || start > end)) {
+            val hdr = "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */$total\r\nConnection: close\r\n\r\n"
+            out.write(hdr.toByteArray(StandardCharsets.UTF_8))
+            out.flush()
+            return
+        }
+
+        val length = if (total == 0L) 0L else (end - start) + 1L
+        val statusLine = if (isPartial) "HTTP/1.1 206 Partial Content" else "HTTP/1.1 200 OK"
+        val rangeLine = if (isPartial) "Content-Range: bytes $start-$end/$total\r\n" else ""
+
+        val hdr = (
+            "$statusLine\r\n" +
+            "Content-Type: $mime\r\n" +
+            "Content-Length: $length\r\n" +
+            rangeLine +
+            "Accept-Ranges: bytes\r\n" +
+            "Content-Disposition: inline\r\n" +
+            "Cache-Control: public, max-age=3600\r\n" +
+            "Access-Control-Allow-Origin: *\r\n" +
+            "Connection: close\r\n\r\n"
+        ).toByteArray(StandardCharsets.UTF_8)
+        out.write(hdr)
+
+        if (length > 0) {
+            RandomAccessFile(file, "r").use { raf ->
+                raf.seek(start)
+                val buf = ByteArray(65536)
+                var remaining = length
+                while (remaining > 0) {
+                    val toRead = minOf(buf.size.toLong(), remaining).toInt()
+                    val r = raf.read(buf, 0, toRead)
+                    if (r <= 0) break
+                    out.write(buf, 0, r)
+                    remaining -= r
+                }
+            }
+        }
+        out.flush()
     }
 
     private fun parseQuery(query: String): Map<String, String> {

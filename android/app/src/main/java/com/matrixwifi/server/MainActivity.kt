@@ -35,7 +35,19 @@ class MainActivity : AppCompatActivity() {
     ) { result ->
         val callback = filePathCallback ?: return@registerForActivityResult
         filePathCallback = null
-        val uris = WebChromeClient.FileChooserParams.parseResult(result.resultCode, result.data)
+        val uris: Array<Uri>? = if (result.resultCode == RESULT_OK && result.data != null) {
+            val data = result.data!!
+            val clip = data.clipData
+            if (clip != null && clip.itemCount > 0) {
+                Array(clip.itemCount) { i -> clip.getItemAt(i).uri }
+            } else if (data.data != null) {
+                arrayOf(data.data!!)
+            } else {
+                WebChromeClient.FileChooserParams.parseResult(result.resultCode, data)
+            }
+        } else {
+            null
+        }
         callback.onReceiveValue(uris)
     }
 
@@ -97,11 +109,13 @@ class MainActivity : AppCompatActivity() {
                 filePathCallback?.onReceiveValue(null)
                 filePathCallback = callback
                 return try {
+                    val allowMulti = fileChooserParams?.mode == FileChooserParams.MODE_OPEN_MULTIPLE
                     val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
                         addCategory(Intent.CATEGORY_OPENABLE)
                         type = "*/*"
+                        putExtra(Intent.EXTRA_ALLOW_MULTIPLE, allowMulti)
                     }
-                    fileChooserLauncher.launch(Intent.createChooser(intent, "Select file to transfer"))
+                    fileChooserLauncher.launch(Intent.createChooser(intent, "Select files to transfer"))
                     true
                 } catch (e: Exception) {
                     filePathCallback = null

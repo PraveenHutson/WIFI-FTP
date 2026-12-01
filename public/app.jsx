@@ -141,6 +141,35 @@ const { useState, useEffect, useRef } = React;
         <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}>
           <path strokeLinecap="round" d="M6 6l12 12M18 6L6 18" />
         </svg>
+      ),
+      Grid: ({ className = "w-4 h-4" }) => (
+        <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.6}>
+          <rect x="4" y="4" width="6.5" height="6.5" rx="1.5" />
+          <rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5" />
+          <rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5" />
+          <rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5" />
+        </svg>
+      ),
+      List: ({ className = "w-4 h-4" }) => (
+        <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.6}>
+          <path strokeLinecap="round" d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01" />
+        </svg>
+      ),
+      Eye: ({ className = "w-4 h-4" }) => (
+        <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.6}>
+          <path strokeLinecap="round" strokeLinejoin="round" d="M2.5 12s3.5-6.5 9.5-6.5S21.5 12 21.5 12s-3.5 6.5-9.5 6.5S2.5 12 2.5 12z" />
+          <circle cx="12" cy="12" r="2.75" />
+        </svg>
+      ),
+      Play: ({ className = "w-4 h-4" }) => (
+        <svg className={className} fill="currentColor" viewBox="0 0 24 24">
+          <path d="M8 5.5v13l11-6.5-11-6.5z" />
+        </svg>
+      ),
+      ChevronLeft: ({ className = "w-4 h-4" }) => (
+        <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}>
+          <path strokeLinecap="round" strokeLinejoin="round" d="M15 6l-6 6 6 6" />
+        </svg>
       )
     };
 
@@ -170,14 +199,22 @@ const { useState, useEffect, useRef } = React;
       const [shortcutsList, setShortcutsList] = useState([]);
       const [activeFtpRoot, setActiveFtpRoot] = useState('');
       const [uploadState, setUploadState] = useState(null);
+      const [selectedFiles, setSelectedFiles] = useState([]);
+      const [viewMode, setViewMode] = useState('list');
+      const [previewFile, setPreviewFile] = useState(null);
       const [peers, setPeers] = useState([]);
       const [isDragging, setIsDragging] = useState(false);
       const [toast, setToast] = useState(null);
       const xhrRef = useRef(null);
+      const uploadCancelledRef = useRef(false);
+      const settingsLoadedRef = useRef(false);
+      const [showPassword, setShowPassword] = useState(false);
+      const [loginForm, setLoginForm] = useState({ user: 'admin', password: '' });
+      const [loginError, setLoginError] = useState('');
       const [settings, setSettings] = useState({
         port: 2121,
         user: 'admin',
-        password: 'password123',
+        password: '',
         anonymous: true,
         readOnly: false,
         rootDir: ''
@@ -206,14 +243,17 @@ const { useState, useEffect, useRef } = React;
           } else {
             setSelectedIp('');
           }
-          setSettings({
-            port: data.port,
-            user: data.user,
-            password: '••••••••',
-            anonymous: data.anonymous,
-            readOnly: data.readOnly,
-            rootDir: data.rootDir
-          });
+          if (!settingsLoadedRef.current && !data.authRequired) {
+            settingsLoadedRef.current = true;
+            setSettings({
+              port: data.port,
+              user: data.user || 'admin',
+              password: '',
+              anonymous: Boolean(data.anonymous),
+              readOnly: Boolean(data.readOnly),
+              rootDir: data.rootDir || ''
+            });
+          }
           setLoading(false);
           try {
             const pRes = await fetch('/api/peers');
@@ -230,6 +270,7 @@ const { useState, useEffect, useRef } = React;
 
       const fetchFiles = async (targetDir) => {
         setFilesLoading(true);
+        setSelectedFiles([]);
         try {
           const dir = targetDir !== undefined ? targetDir : currentPath;
           const q = dir && dir !== 'DRIVES' ? `?path=${encodeURIComponent(dir)}` : '';
@@ -328,11 +369,47 @@ const { useState, useEffect, useRef } = React;
         }
       };
 
+      const handleRemoteLogin = async (e) => {
+        e.preventDefault();
+        setLoginError('');
+        try {
+          const res = await fetch('/api/login', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(loginForm)
+          });
+          const data = await res.json();
+          if (res.ok && data.success) {
+            setLoginForm(prev => ({ ...prev, password: '' }));
+            showToast('Signed in successfully', 'success');
+            settingsLoadedRef.current = false;
+            await fetchStatus();
+            if (activeTab === 'files') fetchFiles();
+          } else {
+            setLoginError(data.error || 'Incorrect username or password');
+          }
+        } catch (err) {
+          setLoginError('Unable to sign in: ' + err.message);
+        }
+      };
+
       const saveSettings = async (e) => {
         e.preventDefault();
+        if (!settings.anonymous && !settings.password && !status?.hasPassword) {
+          showToast('Enter a password before disabling anonymous login', 'error');
+          return;
+        }
         try {
-          const payload = { ...settings };
-          if (payload.password === '••••••••') delete payload.password;
+          const payload = {
+            port: parseInt(settings.port, 10) || 2121,
+            user: (settings.user || '').trim() || 'admin',
+            anonymous: Boolean(settings.anonymous),
+            readOnly: Boolean(settings.readOnly),
+            rootDir: settings.rootDir || ''
+          };
+          if (settings.password && settings.password !== '••••••••') {
+            payload.password = settings.password;
+          }
           const res = await fetch('/api/config', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -340,7 +417,18 @@ const { useState, useEffect, useRef } = React;
           });
           const data = await res.json();
           if (data.success) {
-            showToast('Configuration saved and applied', 'success');
+            setSettings(prev => ({
+              ...prev,
+              port: data.status?.port ?? payload.port,
+              user: data.status?.user ?? payload.user,
+              anonymous: data.status?.anonymous ?? payload.anonymous,
+              readOnly: data.status?.readOnly ?? payload.readOnly,
+              rootDir: data.status?.rootDir ?? payload.rootDir,
+              password: ''
+            }));
+            setShowPassword(false);
+            if (data.status) setStatus(data.status);
+            showToast(payload.password ? 'Login password & settings saved!' : 'Configuration saved and applied', 'success');
             fetchStatus();
           } else {
             showToast(data.error || 'Could not save configuration', 'error');
@@ -357,114 +445,150 @@ const { useState, useEffect, useRef } = React;
         setTimeout(() => setCopiedKey(''), 2000);
       };
 
-      const startUploadFile = (file, explicitDir) => {
-        if (!file) return;
-        const targetDir = explicitDir || ((currentPath && currentPath !== 'DRIVES') ? currentPath : (shortcutsList.find(s => s.name === 'Downloads')?.path || ''));
-        const startTime = Date.now();
-        let lastTime = startTime;
-        let lastLoaded = 0;
-        let speedSamples = [];
+      const uploadSinglePromise = (file, targetDir, batchInfo) => {
+        return new Promise((resolve, reject) => {
+          const startTime = Date.now();
+          let lastTime = startTime;
+          let lastLoaded = 0;
+          let speedSamples = [];
 
-        setUploadState({
-          fileName: file.name,
-          percent: 0,
-          loaded: 0,
-          total: file.size,
-          speedStr: '0 B/s',
-          etaStr: 'Calculating',
-          destDir: targetDir || 'Default folder',
-          status: 'uploading',
-          error: null
-        });
+          setUploadState({
+            fileName: file.name,
+            percent: 0,
+            loaded: 0,
+            total: file.size,
+            speedStr: '0 B/s',
+            etaStr: 'Calculating',
+            destDir: targetDir || 'Default folder',
+            batchIndex: batchInfo.index,
+            batchTotal: batchInfo.total,
+            overallLoaded: batchInfo.completedBytes,
+            overallTotal: batchInfo.totalBytes,
+            status: 'uploading',
+            error: null
+          });
 
-        const xhr = new XMLHttpRequest();
-        xhrRef.current = xhr;
+          const xhr = new XMLHttpRequest();
+          xhrRef.current = xhr;
 
-        xhr.upload.onprogress = (event) => {
-          if (event.lengthComputable) {
-            const now = Date.now();
-            const timeDiff = (now - lastTime) / 1000;
+          xhr.upload.onprogress = (event) => {
+            if (event.lengthComputable) {
+              const now = Date.now();
+              const timeDiff = (now - lastTime) / 1000;
 
-            let currentSpeed = 0;
-            if (timeDiff >= 0.25) {
-              const loadedDiff = event.loaded - lastLoaded;
-              const instantSpeed = loadedDiff / timeDiff;
-              speedSamples.push(instantSpeed);
-              if (speedSamples.length > 5) speedSamples.shift();
+              let currentSpeed = 0;
+              if (timeDiff >= 0.25) {
+                const loadedDiff = event.loaded - lastLoaded;
+                const instantSpeed = loadedDiff / timeDiff;
+                speedSamples.push(instantSpeed);
+                if (speedSamples.length > 5) speedSamples.shift();
 
-              const avgSpeed = speedSamples.reduce((a, b) => a + b, 0) / speedSamples.length;
-              lastTime = now;
-              lastLoaded = event.loaded;
-              currentSpeed = avgSpeed;
-            } else if (speedSamples.length > 0) {
-              currentSpeed = speedSamples[speedSamples.length - 1];
-            } else {
-              const totalElapsed = (now - startTime) / 1000;
-              currentSpeed = totalElapsed > 0 ? event.loaded / totalElapsed : 0;
+                const avgSpeed = speedSamples.reduce((a, b) => a + b, 0) / speedSamples.length;
+                lastTime = now;
+                lastLoaded = event.loaded;
+                currentSpeed = avgSpeed;
+              } else if (speedSamples.length > 0) {
+                currentSpeed = speedSamples[speedSamples.length - 1];
+              } else {
+                const totalElapsed = (now - startTime) / 1000;
+                currentSpeed = totalElapsed > 0 ? event.loaded / totalElapsed : 0;
+              }
+
+              const percent = Math.min(100, Math.round((event.loaded / event.total) * 100));
+              const remainingBytes = event.total - event.loaded;
+              const etaSeconds = currentSpeed > 0 ? Math.round(remainingBytes / currentSpeed) : 0;
+              const etaStr = etaSeconds > 60
+                ? `${Math.floor(etaSeconds / 60)}m ${etaSeconds % 60}s left`
+                : `${etaSeconds}s left`;
+
+              setUploadState(prev => prev ? ({
+                ...prev,
+                percent,
+                loaded: event.loaded,
+                total: event.total,
+                overallLoaded: batchInfo.completedBytes + event.loaded,
+                speedStr: formatBytes(currentSpeed) + '/s',
+                etaStr: percent >= 100 ? 'Finalizing' : etaStr
+              }) : null);
             }
+          };
 
-            const percent = Math.min(100, Math.round((event.loaded / event.total) * 100));
-            const remainingBytes = event.total - event.loaded;
-            const etaSeconds = currentSpeed > 0 ? Math.round(remainingBytes / currentSpeed) : 0;
-            const etaStr = etaSeconds > 60
-              ? `${Math.floor(etaSeconds / 60)}m ${etaSeconds % 60}s left`
-              : `${etaSeconds}s left`;
+          xhr.onload = () => {
+            if (xhr.status >= 200 && xhr.status < 300) {
+              resolve(file.size);
+            } else {
+              let errMsg = 'Upload failed';
+              try {
+                const res = JSON.parse(xhr.responseText);
+                if (res.error) errMsg = res.error;
+              } catch (err) {}
+              reject(new Error(errMsg));
+            }
+          };
 
-            setUploadState(prev => prev ? ({
-              ...prev,
-              percent,
-              loaded: event.loaded,
-              total: event.total,
-              speedStr: formatBytes(currentSpeed) + '/s',
-              etaStr: percent >= 100 ? 'Finalizing' : etaStr
-            }) : null);
-          }
-        };
+          xhr.onerror = () => reject(new Error('Connection interrupted during transfer.'));
+          xhr.onabort = () => reject(new Error('ABORTED'));
 
-        xhr.onload = () => {
-          if (xhr.status >= 200 && xhr.status < 300) {
-            setUploadState(prev => prev ? ({
-              ...prev,
-              percent: 100,
-              speedStr: 'Complete',
-              etaStr: 'Done',
-              status: 'completed'
-            }) : null);
-            fetchFiles(targetDir || currentPath);
-            fetchStatus();
-            setTimeout(() => {
-              setUploadState(null);
-            }, 3200);
-          } else {
-            let errMsg = 'Upload failed';
-            try {
-              const res = JSON.parse(xhr.responseText);
-              if (res.error) errMsg = res.error;
-            } catch (err) {}
+          xhr.open('POST', `/api/upload?dir=${encodeURIComponent(targetDir)}&name=${encodeURIComponent(file.name)}`);
+          xhr.send(file);
+        });
+      };
+
+      const startUploadQueue = async (fileList, explicitDir) => {
+        const queue = Array.from(fileList || []).filter(Boolean);
+        if (queue.length === 0) return;
+
+        const targetDir = explicitDir || ((currentPath && currentPath !== 'DRIVES') ? currentPath : (shortcutsList.find(s => s.name === 'Downloads')?.path || ''));
+        const totalBytes = queue.reduce((sum, f) => sum + (f.size || 0), 0);
+        let completedBytes = 0;
+        uploadCancelledRef.current = false;
+
+        for (let i = 0; i < queue.length; i++) {
+          if (uploadCancelledRef.current) break;
+          const file = queue[i];
+          try {
+            await uploadSinglePromise(file, targetDir, {
+              index: i + 1,
+              total: queue.length,
+              completedBytes,
+              totalBytes
+            });
+            completedBytes += (file.size || 0);
+          } catch (err) {
+            if (err.message === 'ABORTED' || uploadCancelledRef.current) {
+              return;
+            }
             setUploadState(prev => prev ? ({
               ...prev,
               status: 'error',
-              error: errMsg
+              error: `${file.name}: ${err.message}`
             }) : null);
+            return;
           }
-        };
+        }
 
-        xhr.onerror = () => {
+        if (!uploadCancelledRef.current) {
           setUploadState(prev => prev ? ({
             ...prev,
-            status: 'error',
-            error: 'Connection interrupted during transfer.'
+            percent: 100,
+            overallLoaded: totalBytes,
+            speedStr: 'Complete',
+            etaStr: queue.length > 1 ? `${queue.length} files done` : 'Done',
+            status: 'completed'
           }) : null);
-        };
-
-        xhr.open('POST', `/api/upload?dir=${encodeURIComponent(targetDir)}&name=${encodeURIComponent(file.name)}`);
-        xhr.send(file);
+          fetchFiles(targetDir || currentPath);
+          fetchStatus();
+          showToast(queue.length > 1 ? `Uploaded ${queue.length} files` : `Uploaded ${queue[0].name}`, 'success');
+          setTimeout(() => {
+            setUploadState(null);
+          }, 3200);
+        }
       };
 
       const handleFileUpload = (e) => {
-        const file = e.target.files?.[0];
-        if (!file) return;
-        startUploadFile(file);
+        const list = e.target.files;
+        if (!list || list.length === 0) return;
+        startUploadQueue(list);
         e.target.value = '';
       };
 
@@ -472,19 +596,101 @@ const { useState, useEffect, useRef } = React;
         e.preventDefault();
         setIsDragging(false);
         if (uploadState?.status === 'uploading') return;
-        const file = e.dataTransfer?.files?.[0];
-        if (file) {
-          startUploadFile(file);
+        const list = e.dataTransfer?.files;
+        if (list && list.length > 0) {
+          startUploadQueue(list);
         }
       };
 
       const cancelUpload = () => {
+        uploadCancelledRef.current = true;
         if (xhrRef.current) {
           xhrRef.current.abort();
           xhrRef.current = null;
         }
         setUploadState(null);
         showToast('Upload cancelled', 'info');
+      };
+
+      const selectableFiles = files.filter(f => !f.isDirectory && !f.isDrive);
+
+      const toggleFileSelection = (filePath) => {
+        setSelectedFiles(prev =>
+          prev.includes(filePath)
+            ? prev.filter(p => p !== filePath)
+            : [...prev, filePath]
+        );
+      };
+
+      const toggleSelectAll = () => {
+        if (selectableFiles.length === 0) return;
+        if (selectedFiles.length === selectableFiles.length) {
+          setSelectedFiles([]);
+        } else {
+          setSelectedFiles(selectableFiles.map(f => f.path));
+        }
+      };
+
+      const triggerDownloadUrl = (filePath) => {
+        const a = document.createElement('a');
+        a.href = `/api/download?file=${encodeURIComponent(filePath)}`;
+        a.download = '';
+        a.style.display = 'none';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+      };
+
+      const downloadSelectedFiles = () => {
+        if (selectedFiles.length === 0) return;
+        const targets = [...selectedFiles];
+        showToast(`Starting download of ${targets.length} file${targets.length > 1 ? 's' : ''}...`, 'success');
+        targets.forEach((filePath, idx) => {
+          if (idx === 0) {
+            triggerDownloadUrl(filePath);
+          } else {
+            setTimeout(() => triggerDownloadUrl(filePath), idx * 550);
+          }
+        });
+      };
+
+      const deleteSelectedFiles = async () => {
+        if (selectedFiles.length === 0) return;
+        if (!confirm(`Delete ${selectedFiles.length} selected file(s)?`)) return;
+        let removed = 0;
+        for (const filePath of selectedFiles) {
+          try {
+            const res = await fetch(`/api/delete?file=${encodeURIComponent(filePath)}`, { method: 'DELETE' });
+            if (res.ok) removed++;
+          } catch (_) {}
+        }
+        setSelectedFiles([]);
+        fetchFiles(currentPath);
+        showToast(`Removed ${removed} file${removed === 1 ? '' : 's'}`, removed > 0 ? 'success' : 'error');
+      };
+
+      const getMediaKind = (name) => {
+        const ext = (name || '').split('.').pop().toLowerCase();
+        if (['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'svg'].includes(ext)) return 'image';
+        if (['mp4', 'm4v', 'mkv', 'mov', 'webm', '3gp'].includes(ext)) return 'video';
+        if (['mp3', 'wav', 'm4a', 'ogg'].includes(ext)) return 'audio';
+        return 'other';
+      };
+
+      const previewableFiles = files.filter(f => !f.isDirectory && !f.isDrive && ['image', 'video', 'audio'].includes(getMediaKind(f.name)));
+
+      const openPreview = (file) => {
+        const kind = getMediaKind(file.name);
+        if (kind === 'other') return;
+        setPreviewFile({ ...file, kind });
+      };
+
+      const stepPreview = (delta) => {
+        if (!previewFile || previewableFiles.length === 0) return;
+        const idx = previewableFiles.findIndex(f => f.path === previewFile.path);
+        const nextIdx = (idx + delta + previewableFiles.length) % previewableFiles.length;
+        const next = previewableFiles[nextIdx];
+        if (next) setPreviewFile({ ...next, kind: getMediaKind(next.name) });
       };
 
       const deleteFile = async (filePath, fileName) => {
@@ -607,6 +813,54 @@ const { useState, useEffect, useRef } = React;
 
           {/* Main Content */}
           <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-8">
+            {status?.authRequired ? (
+              <div className="max-w-md mx-auto mt-8 p-6 sm:p-8 rounded-3xl panel-surface space-y-5">
+                <div>
+                  <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-md recessed-well text-xs text-[#6DA2FF] mb-3">
+                    <span>Protected server</span>
+                  </div>
+                  <h2 className="text-xl font-bold text-[#F4F5F7]">Sign in to MatrixWifi-Server</h2>
+                  <p className="text-xs text-[#7F8799] mt-1">
+                    Enter the username and password saved in Server configuration to browse or transfer files.
+                  </p>
+                </div>
+                <form onSubmit={handleRemoteLogin} className="space-y-4">
+                  <div>
+                    <label className="block text-xs font-medium text-[#9BA3B4] mb-1.5">Username</label>
+                    <input
+                      type="text"
+                      value={loginForm.user}
+                      onChange={(e) => setLoginForm({ ...loginForm, user: e.target.value })}
+                      className="w-full recessed-well rounded-xl px-3.5 py-2.5 text-sm text-[#F4F5F7] focus:outline-none focus:border-[#4D8EFF]"
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-[#9BA3B4] mb-1.5">Password</label>
+                    <input
+                      type="password"
+                      value={loginForm.password}
+                      onChange={(e) => setLoginForm({ ...loginForm, password: e.target.value })}
+                      placeholder="Enter server password"
+                      className="w-full recessed-well rounded-xl px-3.5 py-2.5 text-sm text-[#F4F5F7] focus:outline-none focus:border-[#4D8EFF]"
+                      required
+                    />
+                  </div>
+                  {loginError && (
+                    <div className="p-2.5 rounded-xl bg-[#EF4444]/15 border border-[#EF4444]/30 text-xs text-[#F87171]">
+                      {loginError}
+                    </div>
+                  )}
+                  <button
+                    type="submit"
+                    className="w-full py-3 bg-[#F4F5F7] hover:bg-white text-[#090A0D] text-sm font-semibold rounded-xl transition-colors"
+                  >
+                    Sign in
+                  </button>
+                </form>
+              </div>
+            ) : (
+            <>
             {/* TAB 1: SERVER HUB */}
             {activeTab === 'hub' && (
               <div className="space-y-6">
@@ -933,7 +1187,7 @@ const { useState, useEffect, useRef } = React;
                       <Icons.Upload className="w-6 h-6" />
                     </div>
                     <p className="text-sm font-semibold text-[#F4F5F7]">
-                      Drop file to upload into {currentPath === 'DRIVES' ? 'Downloads' : currentPath}
+                      Drop file(s) to upload into {currentPath === 'DRIVES' ? 'Downloads' : currentPath}
                     </p>
                   </div>
                 )}
@@ -1040,6 +1294,31 @@ const { useState, useEffect, useRef } = React;
                       </button>
                     )}
 
+                    {currentPath && currentPath !== 'DRIVES' && (
+                      <div className="flex recessed-well p-0.5 rounded-xl">
+                        <button
+                          onClick={() => setViewMode('list')}
+                          className={`px-2.5 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1 transition-colors ${
+                            viewMode === 'list' ? 'bay-surface text-[#F4F5F7]' : 'text-[#7F8799] hover:text-[#CBD2DF]'
+                          }`}
+                          title="List view"
+                        >
+                          <Icons.List className="w-3.5 h-3.5" />
+                          <span className="hidden md:inline">List</span>
+                        </button>
+                        <button
+                          onClick={() => setViewMode('gallery')}
+                          className={`px-2.5 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1 transition-colors ${
+                            viewMode === 'gallery' ? 'bay-surface text-[#F4F5F7]' : 'text-[#7F8799] hover:text-[#CBD2DF]'
+                          }`}
+                          title="Gallery thumbnail view"
+                        >
+                          <Icons.Grid className="w-3.5 h-3.5" />
+                          <span className="hidden md:inline">Gallery</span>
+                        </button>
+                      </div>
+                    )}
+
                     <button
                       onClick={() => fetchFiles(currentPath)}
                       className="p-2 rounded-xl bay-surface hover:border-[#3A4154] text-[#9BA3B4] hover:text-[#F4F5F7] transition-colors"
@@ -1051,8 +1330,8 @@ const { useState, useEffect, useRef } = React;
                     {currentPath && currentPath !== 'DRIVES' ? (
                       <label className={`px-3.5 py-1.5 bg-[#F4F5F7] hover:bg-white text-xs font-semibold rounded-xl text-[#090A0D] flex items-center gap-1.5 cursor-pointer transition-colors ${uploadState?.status === 'uploading' ? 'opacity-50 pointer-events-none' : ''}`}>
                         <Icons.Upload className="w-3.5 h-3.5" />
-                        <span>Upload here</span>
-                        <input type="file" onChange={handleFileUpload} className="hidden" />
+                        <span>Upload files</span>
+                        <input type="file" multiple onChange={handleFileUpload} className="hidden" />
                       </label>
                     ) : (
                       <button
@@ -1089,14 +1368,23 @@ const { useState, useEffect, useRef } = React;
                           <div className="min-w-0">
                             <div className="text-sm font-semibold text-[#F4F5F7] truncate max-w-xs sm:max-w-md flex items-center gap-2">
                               <span className="truncate">{uploadState.fileName}</span>
+                              {uploadState.batchTotal > 1 && (
+                                <span className="text-[11px] px-2 py-0.5 rounded-md bay-surface text-[#CBD2DF] font-mono tabular-nums flex-shrink-0">
+                                  {uploadState.batchIndex} / {uploadState.batchTotal}
+                                </span>
+                              )}
                               {uploadState.status === 'uploading' && (
-                                <span className="text-[11px] px-2 py-0.5 rounded-md bg-[#4D8EFF]/15 text-[#6DA2FF] font-medium">
+                                <span className="text-[11px] px-2 py-0.5 rounded-md bg-[#4D8EFF]/15 text-[#6DA2FF] font-medium flex-shrink-0">
                                   Uploading
                                 </span>
                               )}
                             </div>
                             <div className="text-xs text-[#8E95A5] font-mono tabular-nums mt-0.5 truncate">
-                              {formatBytes(uploadState.loaded)} / {formatBytes(uploadState.total)} · {uploadState.percent}% · Dest: <span className="text-[#D1D6E0]">{uploadState.destDir}</span>
+                              {formatBytes(uploadState.loaded)} / {formatBytes(uploadState.total)} · {uploadState.percent}%
+                              {uploadState.batchTotal > 1 && uploadState.overallTotal > 0 && (
+                                <> · Total {Math.min(100, Math.round((uploadState.overallLoaded / uploadState.overallTotal) * 100))}%</>
+                              )}
+                              {' '}· Dest: <span className="text-[#D1D6E0]">{uploadState.destDir}</span>
                             </div>
                           </div>
                         </div>
@@ -1210,6 +1498,56 @@ const { useState, useEffect, useRef } = React;
                     </button>
                   )}
 
+                  {/* Batch Multi-Select Bar */}
+                  {!isDrivesView && !filesLoading && selectableFiles.length > 0 && (
+                    <div className="px-5 py-2.5 flex flex-wrap items-center justify-between gap-3 bg-[#0E1016] border-b border-[#1E222D]">
+                      <button
+                        onClick={toggleSelectAll}
+                        className="flex items-center gap-2.5 text-xs font-medium text-[#CBD2DF] hover:text-white transition-colors"
+                      >
+                        <span className={`w-4 h-4 rounded border flex items-center justify-center transition-colors ${
+                          selectedFiles.length === selectableFiles.length && selectableFiles.length > 0
+                            ? 'bg-[#4D8EFF] border-[#4D8EFF] text-white'
+                            : selectedFiles.length > 0
+                              ? 'bg-[#4D8EFF]/30 border-[#4D8EFF] text-white'
+                              : 'border-[#384052] bg-[#090A0D]'
+                        }`}>
+                          {selectedFiles.length > 0 && <Icons.Check className="w-3 h-3" />}
+                        </span>
+                        <span>
+                          {selectedFiles.length > 0
+                            ? `${selectedFiles.length} of ${selectableFiles.length} files selected`
+                            : `Select all files (${selectableFiles.length})`}
+                        </span>
+                      </button>
+
+                      {selectedFiles.length > 0 && (
+                        <div className="flex items-center gap-2">
+                          <button
+                            onClick={downloadSelectedFiles}
+                            className="px-3 py-1.5 rounded-lg bg-[#4D8EFF] hover:bg-[#629BFF] text-xs font-semibold text-white flex items-center gap-1.5 transition-colors"
+                          >
+                            <Icons.Download className="w-3.5 h-3.5" />
+                            <span>Download ({selectedFiles.length})</span>
+                          </button>
+                          <button
+                            onClick={deleteSelectedFiles}
+                            className="px-3 py-1.5 rounded-lg bay-surface hover:border-[#EF4444]/50 text-xs font-medium text-[#F87171] flex items-center gap-1.5 transition-colors"
+                          >
+                            <Icons.Trash className="w-3.5 h-3.5" />
+                            <span>Delete</span>
+                          </button>
+                          <button
+                            onClick={() => setSelectedFiles([])}
+                            className="px-2.5 py-1.5 rounded-lg text-xs text-[#8E95A5] hover:text-white transition-colors"
+                          >
+                            Clear
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
                   {filesLoading ? (
                     <div className="p-14 text-center text-[#7F8799] flex flex-col items-center gap-3">
                       <div className="w-5 h-5 border-2 border-[#4D8EFF] border-t-transparent rounded-full animate-spin" />
@@ -1223,24 +1561,218 @@ const { useState, useEffect, useRef } = React;
                       <p className="text-sm font-medium text-[#CBD2DF]">This folder is empty</p>
                       <p className="text-xs">Drag a file anywhere here or use Upload here to add items.</p>
                     </div>
+                  ) : viewMode === 'gallery' ? (
+                    <div className="p-4 sm:p-5 space-y-5">
+                      {/* Folders first as compact tiles */}
+                      {files.some(f => f.isDirectory) && (
+                        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5">
+                          {files.filter(f => f.isDirectory).map((folder, idx) => (
+                            <button
+                              key={idx}
+                              onClick={() => fetchFiles(folder.path)}
+                              className="p-3 rounded-xl bay-surface hover:border-[#4D8EFF]/60 flex items-center gap-3 text-left transition-colors"
+                            >
+                              <div className="w-8 h-8 rounded-lg recessed-well flex items-center justify-center text-[#6DA2FF] flex-shrink-0">
+                                <Icons.Folder className="w-4 h-4" />
+                              </div>
+                              <span className="text-xs sm:text-sm font-medium text-[#F4F5F7] truncate">{folder.name}</span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+
+                      {/* Media & Files Thumbnail Grid */}
+                      {files.some(f => !f.isDirectory) && (
+                        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3">
+                          {files.filter(f => !f.isDirectory).map((file, idx) => {
+                            const kind = getMediaKind(file.name);
+                            const isSelected = selectedFiles.includes(file.path);
+                            const isAndroid = status?.platform === 'android';
+                            return (
+                              <div
+                                key={idx}
+                                className={`group relative rounded-xl overflow-hidden bay-surface transition-all ${
+                                  isSelected ? 'ring-2 ring-[#4D8EFF] border-[#4D8EFF]' : 'hover:border-[#3A4154]'
+                                }`}
+                              >
+                                {/* Thumbnail area: Tap to preview photo/video */}
+                                <div
+                                  onClick={() => kind !== 'other' ? openPreview(file) : toggleFileSelection(file.path)}
+                                  className="aspect-square bg-[#0B0C10] relative overflow-hidden cursor-pointer flex items-center justify-center"
+                                >
+                                  {kind === 'image' && (
+                                    <img
+                                      src={`/api/thumb?file=${encodeURIComponent(file.path)}`}
+                                      alt={file.name}
+                                      loading="lazy"
+                                      className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-200"
+                                    />
+                                  )}
+                                  {kind === 'video' && (
+                                    isAndroid ? (
+                                      <img
+                                        src={`/api/thumb?file=${encodeURIComponent(file.path)}`}
+                                        alt={file.name}
+                                        loading="lazy"
+                                        className="w-full h-full object-cover"
+                                      />
+                                    ) : (
+                                      <video
+                                        src={`/api/preview?file=${encodeURIComponent(file.path)}#t=0.5`}
+                                        preload="metadata"
+                                        muted
+                                        playsInline
+                                        className="w-full h-full object-cover pointer-events-none"
+                                      />
+                                    )
+                                  )}
+                                  {kind === 'audio' && (
+                                    <div className="flex flex-col items-center gap-1.5 text-[#6DA2FF]">
+                                      <Icons.Play className="w-7 h-7" />
+                                      <span className="text-[11px] font-mono text-[#9BA3B4]">AUDIO</span>
+                                    </div>
+                                  )}
+                                  {kind === 'other' && (
+                                    <div className="flex flex-col items-center gap-1.5 text-[#8E95A5]">
+                                      <Icons.File className="w-7 h-7" />
+                                      <span className="text-[10px] font-mono uppercase text-[#6B7280]">
+                                        {file.name.split('.').pop()}
+                                      </span>
+                                    </div>
+                                  )}
+
+                                  {/* Video Play Overlay */}
+                                  {kind === 'video' && (
+                                    <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+                                      <div className="w-10 h-10 rounded-full bg-black/65 backdrop-blur-sm border border-white/20 flex items-center justify-center text-white shadow-lg">
+                                        <Icons.Play className="w-4 h-4 ml-0.5" />
+                                      </div>
+                                    </div>
+                                  )}
+
+                                  {/* Top-Left Selection Checkbox */}
+                                  <button
+                                    type="button"
+                                    onClick={(e) => { e.stopPropagation(); toggleFileSelection(file.path); }}
+                                    className={`absolute top-2 left-2 w-7 h-7 rounded-full flex items-center justify-center border transition-all shadow ${
+                                      isSelected
+                                        ? 'bg-[#4D8EFF] border-[#4D8EFF] text-white'
+                                        : 'bg-black/60 border-white/40 text-transparent hover:border-white'
+                                    }`}
+                                    title={isSelected ? 'Deselect file' : 'Select file'}
+                                  >
+                                    <Icons.Check className="w-3.5 h-3.5" />
+                                  </button>
+
+                                  {/* Top-Right Direct Preview / Zoom Button for media */}
+                                  {kind !== 'other' && (
+                                    <button
+                                      type="button"
+                                      onClick={(e) => { e.stopPropagation(); openPreview(file); }}
+                                      className="absolute top-2 right-2 w-7 h-7 rounded-full bg-black/60 border border-white/20 text-white/90 hover:bg-black/80 flex items-center justify-center opacity-90 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity"
+                                      title="Preview full size"
+                                    >
+                                      <Icons.Eye className="w-3.5 h-3.5" />
+                                    </button>
+                                  )}
+                                </div>
+
+                                {/* Footer Info + Quick Download */}
+                                <div className="p-2.5 flex items-center justify-between gap-2 bg-[#14171F]">
+                                  <div className="min-w-0">
+                                    <div className="text-xs font-medium text-[#E5E7EB] truncate">{file.name}</div>
+                                    <div className="text-[11px] font-mono text-[#7F8799] tabular-nums">{formatBytes(file.size)}</div>
+                                  </div>
+                                  <a
+                                    href={`/api/download?file=${encodeURIComponent(file.path)}`}
+                                    onClick={e => e.stopPropagation()}
+                                    className="p-1.5 rounded-lg recessed-well text-[#CBD2DF] hover:text-white flex-shrink-0"
+                                    title="Download"
+                                  >
+                                    <Icons.Download className="w-3.5 h-3.5" />
+                                  </a>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
                   ) : (
                     <div className="divide-y divide-[#1A1D26]">
-                      {files.map((file, idx) => (
+                      {files.map((file, idx) => {
+                        const isSelected = !file.isDirectory && selectedFiles.includes(file.path);
+                        const kind = !file.isDirectory ? getMediaKind(file.name) : 'other';
+                        return (
                         <div
                           key={idx}
-                          onClick={() => file.isDirectory && fetchFiles(file.path)}
-                          className={`px-5 py-3.5 flex items-center justify-between gap-4 transition-colors ${
-                            file.isDirectory
-                              ? 'hover:bg-[#171A22] cursor-pointer'
-                              : 'hover:bg-[#151820]'
+                          onClick={() => {
+                            if (file.isDirectory) {
+                              fetchFiles(file.path);
+                            } else {
+                              toggleFileSelection(file.path);
+                            }
+                          }}
+                          className={`px-5 py-3.5 flex items-center justify-between gap-4 transition-colors cursor-pointer ${
+                            isSelected
+                              ? 'bg-[#4D8EFF]/10 hover:bg-[#4D8EFF]/15'
+                              : file.isDirectory
+                                ? 'hover:bg-[#171A22]'
+                                : 'hover:bg-[#151820]'
                           }`}
                         >
                           <div className="flex items-center gap-3.5 min-w-0">
-                            <div className={`w-8 h-8 rounded-lg recessed-well flex items-center justify-center flex-shrink-0 ${
-                              file.isDrive ? 'text-[#4D8EFF]' : file.isDirectory ? 'text-[#6DA2FF]' : 'text-[#8E95A5]'
-                            }`}>
-                              {file.isDrive ? <Icons.Drive className="w-4 h-4" /> : file.isDirectory ? <Icons.Folder className="w-4 h-4" /> : <Icons.File className="w-4 h-4" />}
-                            </div>
+                            {!file.isDirectory && !file.isDrive ? (
+                              <span
+                                className={`w-4 h-4 rounded border flex items-center justify-center flex-shrink-0 transition-colors ${
+                                  isSelected
+                                    ? 'bg-[#4D8EFF] border-[#4D8EFF] text-white'
+                                    : 'border-[#384052] bg-[#0B0C10]'
+                                }`}
+                              >
+                                {isSelected && <Icons.Check className="w-3 h-3" />}
+                              </span>
+                            ) : (
+                              <span className="w-4 flex-shrink-0" />
+                            )}
+
+                            {/* Thumbnail for Photos/Videos in List View */}
+                            {!file.isDirectory && kind === 'image' ? (
+                              <button
+                                type="button"
+                                onClick={(e) => { e.stopPropagation(); openPreview(file); }}
+                                className="w-10 h-10 rounded-lg overflow-hidden recessed-well flex-shrink-0 border border-[#262B38] hover:border-[#4D8EFF] transition-colors"
+                                title="Click to preview photo"
+                              >
+                                <img
+                                  src={`/api/thumb?file=${encodeURIComponent(file.path)}`}
+                                  alt={file.name}
+                                  loading="lazy"
+                                  className="w-full h-full object-cover"
+                                />
+                              </button>
+                            ) : !file.isDirectory && kind === 'video' ? (
+                              <button
+                                type="button"
+                                onClick={(e) => { e.stopPropagation(); openPreview(file); }}
+                                className="w-10 h-10 rounded-lg overflow-hidden recessed-well flex-shrink-0 border border-[#262B38] hover:border-[#4D8EFF] relative flex items-center justify-center text-[#6DA2FF] transition-colors"
+                                title="Click to preview video"
+                              >
+                                {status?.platform === 'android' ? (
+                                  <img src={`/api/thumb?file=${encodeURIComponent(file.path)}`} alt={file.name} loading="lazy" className="w-full h-full object-cover opacity-80" />
+                                ) : null}
+                                <span className="absolute inset-0 flex items-center justify-center bg-black/35 text-white">
+                                  <Icons.Play className="w-4 h-4" />
+                                </span>
+                              </button>
+                            ) : (
+                              <div className={`w-10 h-10 rounded-lg recessed-well flex items-center justify-center flex-shrink-0 ${
+                                file.isDrive ? 'text-[#4D8EFF]' : file.isDirectory ? 'text-[#6DA2FF]' : 'text-[#8E95A5]'
+                              }`}>
+                                {file.isDrive ? <Icons.Drive className="w-4 h-4" /> : file.isDirectory ? <Icons.Folder className="w-4 h-4" /> : <Icons.File className="w-4 h-4" />}
+                              </div>
+                            )}
+
                             <div className="min-w-0">
                               <div className={`text-sm truncate ${file.isDirectory ? 'font-semibold text-[#F4F5F7]' : 'font-medium text-[#D1D6E0]'}`}>
                                 {file.name}
@@ -1253,6 +1785,15 @@ const { useState, useEffect, useRef } = React;
                           </div>
 
                           <div className="flex items-center gap-1.5 flex-shrink-0" onClick={e => e.stopPropagation()}>
+                            {!file.isDirectory && kind !== 'other' && (
+                              <button
+                                onClick={() => openPreview(file)}
+                                className="p-2 rounded-lg bay-surface hover:border-[#4D8EFF]/60 text-[#CBD2DF] hover:text-[#6DA2FF] transition-colors"
+                                title="Preview media"
+                              >
+                                <Icons.Eye className="w-4 h-4" />
+                              </button>
+                            )}
                             {!file.isDirectory && (
                               <a
                                 href={`/api/download?file=${encodeURIComponent(file.path)}`}
@@ -1273,7 +1814,8 @@ const { useState, useEffect, useRef } = React;
                             )}
                           </div>
                         </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   )}
                 </div>
@@ -1374,13 +1916,29 @@ const { useState, useEffect, useRef } = React;
                     </div>
                     <div>
                       <label className="block text-xs font-medium text-[#9BA3B4] mb-1.5">Password</label>
-                      <input
-                        type="password"
-                        placeholder="Leave unchanged or enter new"
-                        value={settings.password === '••••••••' ? '' : settings.password}
-                        onChange={(e) => setSettings({ ...settings, password: e.target.value })}
-                        className="w-full recessed-well rounded-xl px-3.5 py-2.5 text-sm text-[#F4F5F7] focus:outline-none focus:border-[#4D8EFF]"
-                      />
+                      <div className="relative">
+                        <input
+                          type={showPassword ? 'text' : 'password'}
+                          placeholder={status?.hasPassword ? 'Saved (type new to change)' : 'Enter login password'}
+                          value={settings.password}
+                          onChange={(e) => setSettings({ ...settings, password: e.target.value })}
+                          autoComplete="new-password"
+                          className="w-full recessed-well rounded-xl pl-3.5 pr-10 py-2.5 text-sm text-[#F4F5F7] focus:outline-none focus:border-[#4D8EFF]"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowPassword(p => !p)}
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-lg text-[#7F8799] hover:text-[#F4F5F7]"
+                          title={showPassword ? 'Hide password' : 'Show password'}
+                        >
+                          <Icons.Eye className="w-4 h-4" />
+                        </button>
+                      </div>
+                      <p className="text-[11px] text-[#6B7280] mt-1.5">
+                        {status?.anonymous
+                          ? 'Turn off "Allow anonymous login" below to require this password for remote devices.'
+                          : 'Password login active for both FTP and remote Phone Web access.'}
+                      </p>
                     </div>
                   </div>
 
@@ -1474,6 +2032,8 @@ const { useState, useEffect, useRef } = React;
                 </div>
               </div>
             )}
+            </>
+            )}
           </main>
 
           {/* Floating Transfer Pill (Visible across non-file tabs during active uploads) */}
@@ -1488,7 +2048,9 @@ const { useState, useEffect, useRef } = React;
                 title="Open Files & Drives"
               >
                 <div className="flex items-center justify-between text-xs gap-2">
-                  <span className="font-semibold text-[#F4F5F7] truncate">{uploadState.fileName}</span>
+                  <span className="font-semibold text-[#F4F5F7] truncate">
+                    {uploadState.batchTotal > 1 ? `[${uploadState.batchIndex}/${uploadState.batchTotal}] ` : ''}{uploadState.fileName}
+                  </span>
                   <span className="font-mono text-[#6DA2FF] font-semibold tabular-nums flex-shrink-0">
                     {uploadState.speedStr}
                   </span>
@@ -1527,6 +2089,107 @@ const { useState, useEffect, useRef } = React;
                 }`} />
                 <span>{toast.message}</span>
               </motion.div>
+            )}
+          </AnimatePresence>
+
+          {/* Full-Screen Media Lightbox Preview Modal (Photos, Videos, Audio) */}
+          <AnimatePresence>
+            {previewFile && (
+              <div
+                onClick={() => setPreviewFile(null)}
+                className="fixed inset-0 z-50 flex flex-col bg-black/90 backdrop-blur-md"
+              >
+                {/* Top Toolbar */}
+                <div
+                  onClick={e => e.stopPropagation()}
+                  className="px-4 sm:px-6 py-3.5 border-b border-[#1E222D] bg-[#090A0D]/80 flex items-center justify-between gap-4"
+                >
+                  <div className="min-w-0">
+                    <div className="text-sm font-semibold text-[#F4F5F7] truncate">{previewFile.name}</div>
+                    <div className="text-xs font-mono text-[#7F8799] tabular-nums">{formatBytes(previewFile.size)}</div>
+                  </div>
+                  <div className="flex items-center gap-2 flex-shrink-0">
+                    <button
+                      onClick={() => toggleFileSelection(previewFile.path)}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors ${
+                        selectedFiles.includes(previewFile.path)
+                          ? 'bg-[#4D8EFF] text-white'
+                          : 'bay-surface text-[#E5E7EB] hover:border-[#4D8EFF]'
+                      }`}
+                    >
+                      <Icons.Check className="w-3.5 h-3.5" />
+                      <span>{selectedFiles.includes(previewFile.path) ? 'Selected' : 'Select'}</span>
+                    </button>
+                    <a
+                      href={`/api/download?file=${encodeURIComponent(previewFile.path)}`}
+                      className="px-3 py-1.5 rounded-xl bg-[#F4F5F7] hover:bg-white text-xs font-semibold text-[#090A0D] flex items-center gap-1.5 transition-colors"
+                    >
+                      <Icons.Download className="w-3.5 h-3.5" />
+                      <span className="hidden sm:inline">Download</span>
+                    </a>
+                    <button
+                      onClick={() => setPreviewFile(null)}
+                      className="w-8 h-8 rounded-xl bay-surface text-[#9BA3B4] hover:text-white flex items-center justify-center"
+                      title="Close preview"
+                    >
+                      <Icons.Close className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Media Stage */}
+                <div
+                  onClick={e => e.stopPropagation()}
+                  className="flex-1 relative flex items-center justify-center p-4 sm:p-8 overflow-hidden"
+                >
+                  {previewableFiles.length > 1 && (
+                    <button
+                      onClick={() => stepPreview(-1)}
+                      className="absolute left-3 sm:left-6 z-10 w-10 h-10 rounded-full bay-surface hover:border-[#4D8EFF] text-white flex items-center justify-center shadow-xl"
+                      title="Previous item"
+                    >
+                      <Icons.ChevronLeft className="w-5 h-5" />
+                    </button>
+                  )}
+
+                  {previewFile.kind === 'image' && (
+                    <img
+                      src={`/api/preview?file=${encodeURIComponent(previewFile.path)}`}
+                      alt={previewFile.name}
+                      className="max-h-full max-w-full object-contain rounded-xl shadow-2xl"
+                    />
+                  )}
+                  {previewFile.kind === 'video' && (
+                    <video
+                      key={previewFile.path}
+                      src={`/api/preview?file=${encodeURIComponent(previewFile.path)}`}
+                      controls
+                      autoPlay
+                      playsInline
+                      className="max-h-full max-w-full rounded-xl shadow-2xl bg-black"
+                    />
+                  )}
+                  {previewFile.kind === 'audio' && (
+                    <div className="p-8 rounded-2xl panel-surface flex flex-col items-center gap-4 max-w-md w-full">
+                      <div className="w-14 h-14 rounded-2xl recessed-well flex items-center justify-center text-[#4D8EFF]">
+                        <Icons.Play className="w-6 h-6" />
+                      </div>
+                      <div className="text-sm font-semibold text-white text-center break-all">{previewFile.name}</div>
+                      <audio key={previewFile.path} src={`/api/preview?file=${encodeURIComponent(previewFile.path)}`} controls autoPlay className="w-full" />
+                    </div>
+                  )}
+
+                  {previewableFiles.length > 1 && (
+                    <button
+                      onClick={() => stepPreview(1)}
+                      className="absolute right-3 sm:right-6 z-10 w-10 h-10 rounded-full bay-surface hover:border-[#4D8EFF] text-white flex items-center justify-center shadow-xl"
+                      title="Next item"
+                    >
+                      <Icons.ChevronRight className="w-5 h-5" />
+                    </button>
+                  )}
+                </div>
+              </div>
             )}
           </AnimatePresence>
 

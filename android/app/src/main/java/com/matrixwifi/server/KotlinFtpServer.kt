@@ -50,6 +50,37 @@ class KotlinFtpServer(
     @Volatile var readOnly: Boolean = false
     @Volatile var rootDir: String = "/storage/emulated/0"
 
+    init {
+        loadPrefs()
+    }
+
+    fun loadPrefs() {
+        try {
+            val prefs = context.getSharedPreferences("matrixwifi_prefs", Context.MODE_PRIVATE)
+            port = prefs.getInt("port", 2121)
+            username = prefs.getString("user", "admin") ?: "admin"
+            password = prefs.getString("password", "password123") ?: "password123"
+            allowAnonymous = prefs.getBoolean("anonymous", true)
+            readOnly = prefs.getBoolean("readOnly", false)
+            rootDir = prefs.getString("rootDir", "/storage/emulated/0") ?: "/storage/emulated/0"
+        } catch (_: Exception) {
+        }
+    }
+
+    fun savePrefs() {
+        try {
+            context.getSharedPreferences("matrixwifi_prefs", Context.MODE_PRIVATE).edit()
+                .putInt("port", port)
+                .putString("user", username)
+                .putString("password", password)
+                .putBoolean("anonymous", allowAnonymous)
+                .putBoolean("readOnly", readOnly)
+                .putString("rootDir", rootDir)
+                .apply()
+        } catch (_: Exception) {
+        }
+    }
+
     private val running = AtomicBoolean(false)
     val bytesUploaded = AtomicLong(0)
     val bytesDownloaded = AtomicLong(0)
@@ -205,9 +236,16 @@ class KotlinFtpServer(
                 val arg = if (space == -1) "" else line.substring(space + 1).trim()
                 listener.onLog("IN", id, command = cmd, argument = arg)
 
+                val preAuthCmds = setOf("USER", "PASS", "SYST", "FEAT", "CLNT", "AUTH", "OPTS", "NOOP", "QUIT")
+                if (!allowAnonymous && !session.authenticated && cmd !in preAuthCmds) {
+                    send(530, "Please login with USER and PASS.")
+                    continue
+                }
+
                 when (cmd) {
                     "USER" -> {
                         session.user = arg
+                        session.authenticated = false
                         if (allowAnonymous && (arg.equals("anonymous", true) || arg.equals("guest", true) || password.isEmpty())) {
                             session.authenticated = true
                             send(230, "Anonymous access granted.")

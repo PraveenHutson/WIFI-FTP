@@ -271,9 +271,16 @@ class FtpServer extends EventEmitter {
 
     this.emit('log', { direction: 'IN', clientId: client.id, command: cmd, argument: arg });
 
+    const preAuthCmds = ['USER', 'PASS', 'SYST', 'FEAT', 'CLNT', 'AUTH', 'OPTS', 'NOOP', 'QUIT'];
+    if (!this.anonymous && !client.authenticated && !preAuthCmds.includes(cmd)) {
+      send(530, 'Please login with USER and PASS.');
+      return;
+    }
+
     switch (cmd) {
       case 'USER':
         client.user = arg;
+        client.authenticated = false;
         if (this.anonymous && (arg.toLowerCase() === 'anonymous' || arg.toLowerCase() === 'guest' || !this.password)) {
           client.authenticated = true;
           send(230, 'Anonymous access granted.');

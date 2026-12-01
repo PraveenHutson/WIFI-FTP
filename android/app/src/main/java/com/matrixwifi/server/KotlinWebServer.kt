@@ -199,10 +199,6 @@ class KotlinWebServer(
             }
 
             when {
-                pathname == "/api/status" && method == "GET" -> {
-                    sendJson(out, 200, buildStatusJson())
-                }
-
                 pathname == "/api/peers" && method == "GET" -> {
                     val arr = JSONArray()
                     for (peer in peersProvider()) {

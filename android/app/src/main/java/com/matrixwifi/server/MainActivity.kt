@@ -71,7 +71,13 @@ class MainActivity : AppCompatActivity() {
 
         webView.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView?, url: String?): Boolean {
-                if (url != null && (url.startsWith("http://127.0.0.1") || url.startsWith("http://192.168.") || url.startsWith("http://10."))) {
+                if (url != null && (
+                    url.startsWith("http://127.0.0.1") ||
+                    url.startsWith("http://localhost") ||
+                    url.startsWith("http://192.168.") ||
+                    url.startsWith("http://10.") ||
+                    url.startsWith("http://172.")
+                )) {
                     return false
                 }
                 if (url != null && (url.startsWith("http://") || url.startsWith("https://"))) {

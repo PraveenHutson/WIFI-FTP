@@ -1,0 +1,15 @@
+node_modules/
+shared/*.mp4
+shared/*.mkv
+shared/*.avi
+shared/*.mov
+shared/*.zip
+shared/*.bin
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+*.apk
+*.aab
+.DS_Store
+Thumbs.db

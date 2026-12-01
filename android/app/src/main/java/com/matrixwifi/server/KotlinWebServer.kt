@@ -1,0 +1,580 @@
+package com.matrixwifi.server
+
+import android.content.Context
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.EncodeHintType
+import com.google.zxing.qrcode.QRCodeWriter
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.io.InputStream
+import java.io.OutputStream
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.net.URLDecoder
+import java.net.URLEncoder
+import java.nio.charset.StandardCharsets
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+
+class KotlinWebServer(
+    private val context: Context,
+    private val ftpServer: KotlinFtpServer,
+    private val port: Int = 8080,
+    private val peersProvider: () -> List<DiscoveredPeer>
+) {
+    private val running = AtomicBoolean(false)
+    private var serverSocket: ServerSocket? = null
+    private val executor = Executors.newCachedThreadPool()
+    private val sseStreams = CopyOnWriteArrayList<OutputStream>()
+
+    @Synchronized
+    fun start() {
+        if (running.get()) return
+        val ss = ServerSocket(port, 50, InetAddress.getByName("0.0.0.0"))
+        serverSocket = ss
+        running.set(true)
+
+        executor.execute {
+            while (running.get() && !ss.isClosed) {
+                try {
+                    val client = ss.accept()
+                    executor.execute { handleHttp(client) }
+                } catch (_: Exception) {
+                    if (!running.get()) break
+                }
+            }
+        }
+    }
+
+    @Synchronized
+    fun stop() {
+        if (!running.getAndSet(false)) return
+        try { serverSocket?.close() } catch (_: Exception) {}
+        serverSocket = null
+        for (out in sseStreams) {
+            try { out.close() } catch (_: Exception) {}
+        }
+        sseStreams.clear()
+    }
+
+    fun broadcastSse(event: String, data: JSONObject) {
+        if (sseStreams.isEmpty()) return
+        val payload = "event: $event\ndata: ${data}\n\n".toByteArray(StandardCharsets.UTF_8)
+        for (out in sseStreams) {
+            try {
+                synchronized(out) {
+                    out.write(payload)
+                    out.flush()
+                }
+            } catch (_: Exception) {
+                sseStreams.remove(out)
+                try { out.close() } catch (_: Exception) {}
+            }
+        }
+    }
+
+    private fun handleHttp(socket: Socket) {
+        try {
+            val rawIn = BufferedInputStream(socket.getInputStream())
+            val out = BufferedOutputStream(socket.getOutputStream())
+
+            val requestLine = readAsciiLine(rawIn) ?: return
+            val parts = requestLine.split(" ")
+            if (parts.size < 2) return
+            val method = parts[0].uppercase()
+            val fullTarget = parts[1]
+
+            val headers = mutableMapOf<String, String>()
+            while (true) {
+                val h = readAsciiLine(rawIn) ?: break
+                if (h.isEmpty()) break
+                val colon = h.indexOf(':')
+                if (colon > 0) {
+                    val key = h.substring(0, colon).trim().lowercase()
+                    val value = h.substring(colon + 1).trim()
+                    headers[key] = value
+                }
+            }
+
+            if (method == "OPTIONS") {
+                sendHeaders(out, 204, "No Content", "text/plain", 0)
+                return
+            }
+
+            val qIdx = fullTarget.indexOf('?')
+            val pathname = if (qIdx >= 0) fullTarget.substring(0, qIdx) else fullTarget
+            val queryString = if (qIdx >= 0) fullTarget.substring(qIdx + 1) else ""
+            val params = parseQuery(queryString)
+
+            if (pathname == "/api/events") {
+                val hdr = (
+                    "HTTP/1.1 200 OK\r\n" +
+                    "Content-Type: text/event-stream\r\n" +
+                    "Cache-Control: no-cache\r\n" +
+                    "Connection: keep-alive\r\n" +
+                    "Access-Control-Allow-Origin: *\r\n\r\n: connected\n\n"
+                ).toByteArray(StandardCharsets.UTF_8)
+                out.write(hdr)
+                out.flush()
+                sseStreams.add(out)
+                // Keep thread blocked while SSE client stays open
+                while (running.get() && !socket.isClosed) {
+                    Thread.sleep(15000)
+                    try {
+                        synchronized(out) {
+                            out.write(": ping\n\n".toByteArray(StandardCharsets.UTF_8))
+                            out.flush()
+                        }
+                    } catch (_: Exception) {
+                        break
+                    }
+                }
+                sseStreams.remove(out)
+                return
+            }
+
+            when {
+                pathname == "/api/status" && method == "GET" -> {
+                    sendJson(out, 200, buildStatusJson())
+                }
+
+                pathname == "/api/peers" && method == "GET" -> {
+                    val arr = JSONArray()
+                    for (peer in peersProvider()) {
+                        arr.put(JSONObject().apply {
+                            put("name", peer.name)
+                            put("host", peer.host)
+                            put("port", peer.port)
+                            put("webUrl", "http://${peer.host}:8080")
+                            put("ftpUrl", "ftp://${peer.host}:${peer.port}")
+                        })
+                    }
+                    sendJson(out, 200, JSONObject().put("peers", arr))
+                }
+
+                pathname == "/api/qr.svg" && method == "GET" -> {
+                    val text = params["text"] ?: "http://${NetworkUtils.getPrimaryIp()}:$port"
+                    val svg = generateQrSvg(text)
+                    val bytes = svg.toByteArray(StandardCharsets.UTF_8)
+                    sendHeaders(out, 200, "OK", "image/svg+xml", bytes.size.toLong())
+                    out.write(bytes)
+                    out.flush()
+                }
+
+                pathname == "/api/start" && method == "POST" -> {
+                    ftpServer.start()
+                    sendJson(out, 200, JSONObject().put("success", true).put("status", buildStatusJson()))
+                }
+
+                pathname == "/api/stop" && method == "POST" -> {
+                    ftpServer.stop()
+                    sendJson(out, 200, JSONObject().put("success", true).put("status", buildStatusJson()))
+                }
+
+                pathname == "/api/config" && method == "POST" -> {
+                    val bodyStr = String(readRequestBody(rawIn, headers), StandardCharsets.UTF_8)
+                    val cfg = JSONObject(bodyStr)
+                    val wasRunning = ftpServer.isRunning()
+                    if (wasRunning) ftpServer.stop()
+                    if (cfg.has("port")) ftpServer.port = cfg.optInt("port", ftpServer.port)
+                    if (cfg.has("rootDir")) ftpServer.rootDir = cfg.optString("rootDir", ftpServer.rootDir)
+                    if (cfg.has("user")) ftpServer.username = cfg.optString("user", ftpServer.username)
+                    if (cfg.has("password")) {
+                        val pw = cfg.optString("password", "")
+                        if (pw != "••••••••") ftpServer.password = pw
+                    }
+                    if (cfg.has("anonymous")) ftpServer.allowAnonymous = cfg.optBoolean("anonymous", ftpServer.allowAnonymous)
+                    if (cfg.has("readOnly")) ftpServer.readOnly = cfg.optBoolean("readOnly", ftpServer.readOnly)
+                    if (wasRunning) ftpServer.start()
+                    sendJson(out, 200, JSONObject().put("success", true).put("status", buildStatusJson()))
+                }
+
+                pathname == "/api/set-ftp-root" && method == "POST" -> {
+                    val bodyStr = String(readRequestBody(rawIn, headers), StandardCharsets.UTF_8)
+                    val json = JSONObject(bodyStr)
+                    val newRoot = json.optString("rootDir", "")
+                    val dirFile = File(newRoot)
+                    if (newRoot.isNotEmpty() && dirFile.exists()) {
+                        ftpServer.rootDir = dirFile.absolutePath
+                        sendJson(out, 200, JSONObject().put("success", true).put("rootDir", ftpServer.rootDir))
+                    } else {
+                        sendJson(out, 400, JSONObject().put("error", "Folder does not exist"))
+                    }
+                }
+
+                pathname == "/api/drives" && method == "GET" -> {
+                    val json = JSONObject().apply {
+                        put("drives", drivesToJson(NetworkUtils.getStorageVolumes(context)))
+                        put("shortcuts", shortcutsToJson(NetworkUtils.getShortcuts(context)))
+                        put("ftpRoot", ftpServer.rootDir)
+                    }
+                    sendJson(out, 200, json)
+                }
+
+                pathname == "/api/files" && method == "GET" -> {
+                    val targetPath = params["path"]
+                    val volumes = NetworkUtils.getStorageVolumes(context)
+                    val shortcuts = NetworkUtils.getShortcuts(context)
+
+                    if (targetPath.isNullOrBlank() || targetPath == "DRIVES" || targetPath == "/") {
+                        val fileItems = JSONArray()
+                        for (v in volumes) {
+                            fileItems.put(JSONObject().apply {
+                                put("name", "${v.name} Storage")
+                                put("isDirectory", true)
+                                put("isDrive", true)
+                                put("size", 0)
+                                put("mtime", System.currentTimeMillis())
+                                put("path", v.path)
+                            })
+                        }
+                        sendJson(out, 200, JSONObject().apply {
+                            put("currentDir", "DRIVES")
+                            put("parentDir", JSONObject.NULL)
+                            put("isDrivesView", true)
+                            put("files", fileItems)
+                            put("drives", drivesToJson(volumes))
+                            put("shortcuts", shortcutsToJson(shortcuts))
+                            put("ftpRoot", ftpServer.rootDir)
+                        })
+                    } else {
+                        val dir = File(targetPath)
+                        if (!dir.exists() || !dir.isDirectory) {
+                            sendJson(out, 404, JSONObject().put("error", "Directory not accessible"))
+                            return
+                        }
+
+                        val isVolumeRoot = volumes.any { it.path == dir.absolutePath }
+                        val parentDir: Any = if (isVolumeRoot) "DRIVES" else (dir.parentFile?.absolutePath ?: "DRIVES")
+
+                        val rawEntries = dir.listFiles()?.toList() ?: emptyList()
+                        val sorted = rawEntries.sortedWith(compareBy<File>({ !it.isDirectory }, { it.name.lowercase() }))
+
+                        val fileItems = JSONArray()
+                        for (item in sorted) {
+                            fileItems.put(JSONObject().apply {
+                                put("name", item.name)
+                                put("isDirectory", item.isDirectory)
+                                put("size", if (item.isDirectory) 0 else item.length())
+                                put("mtime", item.lastModified())
+                                put("path", item.absolutePath)
+                            })
+                        }
+
+                        sendJson(out, 200, JSONObject().apply {
+                            put("currentDir", dir.absolutePath)
+                            put("parentDir", parentDir)
+                            put("isDrivesView", false)
+                            put("files", fileItems)
+                            put("drives", drivesToJson(volumes))
+                            put("shortcuts", shortcutsToJson(shortcuts))
+                            put("ftpRoot", ftpServer.rootDir)
+                        })
+                    }
+                }
+
+                pathname == "/api/upload" && method == "POST" -> {
+                    if (ftpServer.readOnly) {
+                        sendJson(out, 403, JSONObject().put("error", "Server is read-only"))
+                        return
+                    }
+                    val fileName = File(params["name"] ?: "upload_${System.currentTimeMillis()}.bin").name
+                    val targetDir = params["dir"]?.takeIf { it.isNotBlank() && it != "DRIVES" }
+                        ?: NetworkUtils.getShortcuts(context).firstOrNull()?.path
+                        ?: NetworkUtils.getStorageVolumes(context).first().path
+                    val destFile = File(targetDir, fileName)
+                    destFile.parentFile?.mkdirs()
+
+                    val written = streamUploadToFile(rawIn, headers, destFile)
+                    sendJson(out, 200, JSONObject().apply {
+                        put("success", true)
+                        put("name", fileName)
+                        put("size", written)
+                        put("dir", targetDir)
+                    })
+                }
+
+                pathname == "/api/download" && method == "GET" -> {
+                    val fileParam = params["file"] ?: ""
+                    val targetFile = File(fileParam)
+                    if (targetFile.exists() && targetFile.isFile) {
+                        val encoded = URLEncoder.encode(targetFile.name, "UTF-8").replace("+", "%20")
+                        val hdr = (
+                            "HTTP/1.1 200 OK\r\n" +
+                            "Content-Type: application/octet-stream\r\n" +
+                            "Content-Disposition: attachment; filename=\"$encoded\"\r\n" +
+                            "Content-Length: ${targetFile.length()}\r\n" +
+                            "Access-Control-Allow-Origin: *\r\n\r\n"
+                        ).toByteArray(StandardCharsets.UTF_8)
+                        out.write(hdr)
+                        FileInputStream(targetFile).use { fis ->
+                            val buf = ByteArray(65536)
+                            var r: Int
+                            while (fis.read(buf).also { r = it } != -1) {
+                                out.write(buf, 0, r)
+                                val down = ftpServer.bytesDownloaded.addAndGet(r.toLong())
+                                broadcastSse("stats", JSONObject().put("downloaded", down).put("uploaded", ftpServer.bytesUploaded.get()))
+                            }
+                        }
+                        out.flush()
+                    } else {
+                        sendJson(out, 404, JSONObject().put("error", "File not found"))
+                    }
+                }
+
+                pathname == "/api/delete" && method == "DELETE" -> {
+                    if (ftpServer.readOnly) {
+                        sendJson(out, 403, JSONObject().put("error", "Server is read-only"))
+                        return
+                    }
+                    val target = File(params["file"] ?: "")
+                    val deleted = if (target.exists()) {
+                        if (target.isDirectory) target.deleteRecursively() else target.delete()
+                    } else false
+                    if (deleted) {
+                        sendJson(out, 200, JSONObject().put("success", true))
+                    } else {
+                        sendJson(out, 404, JSONObject().put("error", "Could not delete target"))
+                    }
+                }
+
+                else -> {
+                    val assetName = if (pathname == "/" || pathname.isEmpty()) "index.html" else pathname.trimStart('/')
+                    serveAsset(out, assetName)
+                }
+            }
+        } catch (_: Exception) {
+        } finally {
+            try { socket.close() } catch (_: Exception) {}
+        }
+    }
+
+    private fun buildStatusJson(): JSONObject {
+        val ipsArr = JSONArray()
+        for (ip in NetworkUtils.getNetworkIps()) {
+            ipsArr.put(JSONObject().put("name", ip.name).put("address", ip.address))
+        }
+        val clientsArr = JSONArray()
+        for (c in ftpServer.getActiveClients()) {
+            clientsArr.put(JSONObject().apply {
+                put("id", c.id)
+                put("remoteAddress", c.remoteAddress)
+                put("remotePort", c.remotePort)
+                put("connectedAt", c.connectedAt)
+                put("authenticated", c.authenticated)
+                put("user", c.user)
+                put("currentDir", c.currentDir)
+            })
+        }
+        val drivesKeys = JSONArray()
+        for (v in NetworkUtils.getStorageVolumes(context)) {
+            drivesKeys.put(v.key)
+        }
+        val uptime = if (ftpServer.startTime > 0 && ftpServer.isRunning()) {
+            (System.currentTimeMillis() - ftpServer.startTime) / 1000
+        } else 0L
+
+        return JSONObject().apply {
+            put("isRunning", ftpServer.isRunning())
+            put("port", ftpServer.port)
+            put("webPort", port)
+            put("rootDir", ftpServer.rootDir)
+            put("multiDrive", true)
+            put("platform", "android")
+            put("drives", drivesKeys)
+            put("user", ftpServer.username)
+            put("anonymous", ftpServer.allowAnonymous)
+            put("readOnly", ftpServer.readOnly)
+            put("bytesUploaded", ftpServer.bytesUploaded.get())
+            put("bytesDownloaded", ftpServer.bytesDownloaded.get())
+            put("uptimeSeconds", uptime)
+            put("activeClients", clientsArr)
+            put("ips", ipsArr)
+        }
+    }
+
+    private fun drivesToJson(list: List<StorageVolumeInfo>): JSONArray {
+        val arr = JSONArray()
+        for (d in list) {
+            arr.put(JSONObject().put("name", d.name).put("path", d.path))
+        }
+        return arr
+    }
+
+    private fun shortcutsToJson(list: List<FolderShortcut>): JSONArray {
+        val arr = JSONArray()
+        for (s in list) {
+            arr.put(JSONObject().put("name", s.name).put("path", s.path).put("icon", s.icon))
+        }
+        return arr
+    }
+
+    private fun generateQrSvg(text: String): String {
+        val hints = mapOf(EncodeHintType.MARGIN to 1)
+        val matrix = QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, 256, 256, hints)
+        val w = matrix.width
+        val h = matrix.height
+        val sb = StringBuilder()
+        sb.append("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 $w $h\" shape-rendering=\"crispEdges\">")
+        sb.append("<rect width=\"$w\" height=\"$h\" fill=\"#ffffff\"/>")
+        for (y in 0 until h) {
+            var x = 0
+            while (x < w) {
+                if (matrix.get(x, y)) {
+                    val startX = x
+                    while (x < w && matrix.get(x, y)) x++
+                    sb.append("<rect x=\"$startX\" y=\"$y\" width=\"${x - startX}\" height=\"1\" fill=\"#090A0D\"/>")
+                } else {
+                    x++
+                }
+            }
+        }
+        sb.append("</svg>")
+        return sb.toString()
+    }
+
+    private fun serveAsset(out: OutputStream, name: String) {
+        val cleanName = name.replace("..", "").trimStart('/')
+        val candidates = listOf(cleanName, "index.html")
+        for (candidate in candidates) {
+            try {
+                context.assets.open(candidate).use { input ->
+                    val bytes = input.readBytes()
+                    val mime = when {
+                        candidate.endsWith(".html") -> "text/html; charset=utf-8"
+                        candidate.endsWith(".json") -> "application/json; charset=utf-8"
+                        candidate.endsWith(".js") -> "text/javascript; charset=utf-8"
+                        candidate.endsWith(".css") -> "text/css; charset=utf-8"
+                        candidate.endsWith(".svg") -> "image/svg+xml"
+                        else -> "application/octet-stream"
+                    }
+                    sendHeaders(out, 200, "OK", mime, bytes.size.toLong())
+                    out.write(bytes)
+                    out.flush()
+                    return
+                }
+            } catch (_: Exception) {
+            }
+        }
+        val msg = "Not found".toByteArray(StandardCharsets.UTF_8)
+        sendHeaders(out, 404, "Not Found", "text/plain", msg.size.toLong())
+        out.write(msg)
+        out.flush()
+    }
+
+    private fun streamUploadToFile(input: InputStream, headers: Map<String, String>, destFile: File): Long {
+        val contentLength = headers["content-length"]?.toLongOrNull() ?: -1L
+        val isChunked = headers["transfer-encoding"]?.lowercase()?.contains("chunked") == true
+        var totalWritten = 0L
+
+        BufferedOutputStream(FileOutputStream(destFile)).use { fos ->
+            val buf = ByteArray(65536)
+            if (isChunked) {
+                while (true) {
+                    val sizeLine = readAsciiLine(input) ?: break
+                    val chunkSize = sizeLine.substringBefore(';').trim().toIntOrNull(16) ?: break
+                    if (chunkSize == 0) {
+                        readAsciiLine(input)
+                        break
+                    }
+                    var remaining = chunkSize
+                    while (remaining > 0) {
+                        val toRead = minOf(buf.size, remaining)
+                        val r = input.read(buf, 0, toRead)
+                        if (r <= 0) break
+                        fos.write(buf, 0, r)
+                        remaining -= r
+                        totalWritten += r
+                        val totalUp = ftpServer.bytesUploaded.addAndGet(r.toLong())
+                        broadcastSse("stats", JSONObject().put("downloaded", ftpServer.bytesDownloaded.get()).put("uploaded", totalUp))
+                    }
+                    readAsciiLine(input)
+                }
+            } else if (contentLength >= 0) {
+                var remaining = contentLength
+                while (remaining > 0) {
+                    val toRead = minOf(buf.size.toLong(), remaining).toInt()
+                    val r = input.read(buf, 0, toRead)
+                    if (r <= 0) break
+                    fos.write(buf, 0, r)
+                    remaining -= r
+                    totalWritten += r
+                    val totalUp = ftpServer.bytesUploaded.addAndGet(r.toLong())
+                    broadcastSse("stats", JSONObject().put("downloaded", ftpServer.bytesDownloaded.get()).put("uploaded", totalUp))
+                }
+            }
+            fos.flush()
+        }
+        return totalWritten
+    }
+
+    private fun readRequestBody(input: InputStream, headers: Map<String, String>): ByteArray {
+        val len = headers["content-length"]?.toIntOrNull() ?: 0
+        if (len <= 0) return ByteArray(0)
+        val out = ByteArrayOutputStream(len)
+        val buf = ByteArray(4096)
+        var rem = len
+        while (rem > 0) {
+            val r = input.read(buf, 0, minOf(buf.size, rem))
+            if (r <= 0) break
+            out.write(buf, 0, r)
+            rem -= r
+        }
+        return out.toByteArray()
+    }
+
+    private fun sendJson(out: OutputStream, status: Int, json: JSONObject) {
+        val bytes = json.toString().toByteArray(StandardCharsets.UTF_8)
+        sendHeaders(out, status, if (status == 200) "OK" else "Error", "application/json; charset=utf-8", bytes.size.toLong())
+        out.write(bytes)
+        out.flush()
+    }
+
+    private fun sendHeaders(out: OutputStream, code: Int, reason: String, contentType: String, contentLength: Long) {
+        val hdr = (
+            "HTTP/1.1 $code $reason\r\n" +
+            "Content-Type: $contentType\r\n" +
+            "Content-Length: $contentLength\r\n" +
+            "Cache-Control: no-cache\r\n" +
+            "Access-Control-Allow-Origin: *\r\n" +
+            "Access-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS\r\n" +
+            "Access-Control-Allow-Headers: Content-Type, Authorization\r\n" +
+            "Connection: close\r\n\r\n"
+        ).toByteArray(StandardCharsets.UTF_8)
+        out.write(hdr)
+    }
+
+    private fun readAsciiLine(input: InputStream): String? {
+        val sb = StringBuilder()
+        var c = input.read()
+        if (c == -1) return null
+        while (c != -1) {
+            if (c == '\n'.code) break
+            if (c != '\r'.code) sb.append(c.toChar())
+            c = input.read()
+        }
+        return sb.toString()
+    }
+
+    private fun parseQuery(query: String): Map<String, String> {
+        if (query.isBlank()) return emptyMap()
+        val map = mutableMapOf<String, String>()
+        for (pair in query.split("&")) {
+            val eq = pair.indexOf('=')
+            if (eq > 0) {
+                val k = URLDecoder.decode(pair.substring(0, eq), "UTF-8")
+                val v = URLDecoder.decode(pair.substring(eq + 1), "UTF-8")
+                map[k] = v
+            }
+        }
+        return map
+    }
+}

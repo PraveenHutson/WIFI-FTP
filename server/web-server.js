@@ -1,0 +1,506 @@
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const url = require('url');
+const os = require('os');
+
+let QRCode = null;
+try {
+  QRCode = require('qrcode');
+} catch (e) {
+  console.warn('Optional qrcode package not loaded:', e.message);
+}
+
+class WebServer {
+  constructor(ftpServer, options = {}) {
+    this.ftpServer = ftpServer;
+    this.port = options.port || 8080;
+    this.server = null;
+    this.sseClients = new Set();
+    this.publicDir = path.resolve(__dirname, '..', 'public');
+
+    // Subscribe to FTP events to stream via SSE
+    this.setupFtpSubscriptions();
+  }
+
+  setupFtpSubscriptions() {
+    const broadcast = (event, data) => {
+      const payload = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+      for (const res of this.sseClients) {
+        try {
+          res.write(payload);
+        } catch (e) {
+          this.sseClients.delete(res);
+        }
+      }
+    };
+
+    this.ftpServer.on('started', (info) => broadcast('status', { running: true, ...info }));
+    this.ftpServer.on('stopped', () => broadcast('status', { running: false }));
+    this.ftpServer.on('log', (log) => broadcast('log', { timestamp: new Date().toLocaleTimeString(), ...log }));
+    this.ftpServer.on('client:connected', (c) => broadcast('client:connected', c));
+    this.ftpServer.on('client:disconnected', (c) => broadcast('client:disconnected', c));
+    this.ftpServer.on('file:downloaded', (f) => broadcast('file:downloaded', f));
+    this.ftpServer.on('file:uploaded', (f) => broadcast('file:uploaded', f));
+    this.ftpServer.on('stats', (stats) => broadcast('stats', stats));
+  }
+
+  getSystemDrives() {
+    const drives = [];
+    if (process.platform === 'win32') {
+      for (let i = 65; i <= 90; i++) {
+        const letter = String.fromCharCode(i);
+        const drivePath = letter + ':\\';
+        try {
+          if (fs.existsSync(drivePath)) {
+            drives.push({ name: letter + ':', path: drivePath });
+          }
+        } catch (e) {}
+      }
+    } else {
+      drives.push({ name: 'Root', path: '/' });
+    }
+    return drives;
+  }
+
+  getSystemShortcuts() {
+    const home = os.homedir();
+    return [
+      { name: 'Downloads', path: path.join(home, 'Downloads'), icon: 'download' },
+      { name: 'Desktop', path: path.join(home, 'Desktop'), icon: 'desktop' },
+      { name: 'Documents', path: path.join(home, 'Documents'), icon: 'document' },
+      { name: 'Pictures', path: path.join(home, 'Pictures'), icon: 'image' },
+      { name: 'Home Folder', path: home, icon: 'home' }
+    ].filter(s => {
+      try { return fs.existsSync(s.path); } catch (e) { return false; }
+    });
+  }
+
+  start() {
+    return new Promise((resolve, reject) => {
+      this.server = http.createServer((req, res) => this.handleRequest(req, res));
+      this.server.on('error', reject);
+      this.server.listen(this.port, '0.0.0.0', () => {
+        resolve(this.port);
+      });
+    });
+  }
+
+  stop() {
+    return new Promise((resolve) => {
+      for (const client of this.sseClients) {
+        try { client.end(); } catch (e) {}
+      }
+      this.sseClients.clear();
+      if (this.server) {
+        this.server.close(resolve);
+      } else {
+        resolve();
+      }
+    });
+  }
+
+  handleRequest(req, res) {
+    const parsedUrl = new URL(req.url, 'http://localhost');
+    const pathname = parsedUrl.pathname;
+
+    // CORS headers for local development and app integration
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+
+    if (req.method === 'OPTIONS') {
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+
+    // SSE Events stream
+    if (pathname === '/api/events') {
+      res.writeHead(200, {
+        'Content-Type': 'text/event-stream',
+        'Cache-Control': 'no-cache',
+        'Connection': 'keep-alive',
+        'Access-Control-Allow-Origin': '*'
+      });
+      res.write(': connected\n\n');
+      this.sseClients.add(res);
+
+      req.on('close', () => {
+        this.sseClients.delete(res);
+      });
+      return;
+    }
+
+    // API Routes
+    if (pathname === '/api/status' && req.method === 'GET') {
+      const status = this.ftpServer.getStatus();
+      status.webPort = this.port;
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(status));
+      return;
+    }
+
+    // QR Code vector SVG endpoint
+    if (pathname === '/api/qr.svg' && req.method === 'GET') {
+      const text = parsedUrl.searchParams.get('text') || `http://localhost:${this.port}`;
+      if (QRCode) {
+        QRCode.toString(text, { type: 'svg', margin: 2, color: { dark: '#0a0f18', light: '#ffffff' } }, (err, svg) => {
+          if (err) {
+            res.writeHead(500, { 'Content-Type': 'text/plain' });
+            return res.end('QR generation failed');
+          }
+          res.writeHead(200, {
+            'Content-Type': 'image/svg+xml',
+            'Cache-Control': 'no-cache'
+          });
+          res.end(svg);
+        });
+      } else {
+        res.writeHead(501, { 'Content-Type': 'text/plain' });
+        res.end('QRCode generator module not installed');
+      }
+      return;
+    }
+
+    // QR Code base64 DataURL endpoint
+    if (pathname === '/api/qr' && req.method === 'GET') {
+      const text = parsedUrl.searchParams.get('text') || `http://localhost:${this.port}`;
+      if (QRCode) {
+        QRCode.toDataURL(text, { width: 300, margin: 2, color: { dark: '#0a0f18', light: '#ffffff' } }, (err, url) => {
+          if (err) {
+            res.writeHead(500, { 'Content-Type': 'application/json' });
+            return res.end(JSON.stringify({ error: err.message }));
+          }
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ dataUrl: url }));
+        });
+      } else {
+        res.writeHead(501, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'QRCode generator module not installed' }));
+      }
+      return;
+    }
+
+    if (pathname === '/api/start' && req.method === 'POST') {
+      this.ftpServer.start()
+        .then(() => {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ success: true, status: this.ftpServer.getStatus() }));
+        })
+        .catch((err) => {
+          res.writeHead(500, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ success: false, error: err.message }));
+        });
+      return;
+    }
+
+    if (pathname === '/api/stop' && req.method === 'POST') {
+      this.ftpServer.stop()
+        .then(() => {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ success: true, status: this.ftpServer.getStatus() }));
+        })
+        .catch((err) => {
+          res.writeHead(500, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ success: false, error: err.message }));
+        });
+      return;
+    }
+
+    if (pathname === '/api/config' && req.method === 'POST') {
+      let body = '';
+      req.on('data', chunk => body += chunk);
+      req.on('end', async () => {
+        try {
+          const config = JSON.parse(body);
+          const wasRunning = this.ftpServer.isRunning;
+          if (wasRunning) {
+            await this.ftpServer.stop();
+          }
+
+          if (config.port) this.ftpServer.port = parseInt(config.port, 10);
+          if (config.rootDir) {
+            this.ftpServer.rootDir = path.resolve(config.rootDir);
+            if (!fs.existsSync(this.ftpServer.rootDir)) {
+              fs.mkdirSync(this.ftpServer.rootDir, { recursive: true });
+            }
+          }
+          if (config.user !== undefined) this.ftpServer.user = config.user;
+          if (config.password !== undefined) this.ftpServer.password = config.password;
+          if (config.anonymous !== undefined) this.ftpServer.anonymous = Boolean(config.anonymous);
+          if (config.readOnly !== undefined) this.ftpServer.readOnly = Boolean(config.readOnly);
+
+          if (wasRunning) {
+            await this.ftpServer.start();
+          }
+
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ success: true, status: this.ftpServer.getStatus() }));
+        } catch (e) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ success: false, error: e.message }));
+        }
+      });
+      return;
+    }
+
+    // System Drives & Shortcuts Endpoint
+    if (pathname === '/api/drives' && req.method === 'GET') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({
+        drives: this.getSystemDrives(),
+        shortcuts: this.getSystemShortcuts(),
+        ftpRoot: this.ftpServer.rootDir
+      }));
+    }
+
+    // Nearby Mobile Peers Endpoint (used when running on Android NSD)
+    if (pathname === '/api/peers' && req.method === 'GET') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ peers: [] }));
+    }
+
+    // Set FTP Root Directory
+    if (pathname === '/api/set-ftp-root' && req.method === 'POST') {
+      let body = '';
+      req.on('data', chunk => body += chunk);
+      req.on('end', async () => {
+        try {
+          const { rootDir } = JSON.parse(body);
+          if (rootDir && fs.existsSync(rootDir)) {
+            const wasRunning = this.ftpServer.isRunning;
+            if (wasRunning) await this.ftpServer.stop();
+            this.ftpServer.rootDir = path.resolve(rootDir);
+            if (wasRunning) await this.ftpServer.start();
+
+            this.ftpServer.emit('status', { running: this.ftpServer.isRunning, rootDir: this.ftpServer.rootDir });
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            return res.end(JSON.stringify({ success: true, rootDir: this.ftpServer.rootDir }));
+          } else {
+            res.writeHead(400, { 'Content-Type': 'application/json' });
+            return res.end(JSON.stringify({ error: 'Folder does not exist' }));
+          }
+        } catch (e) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ error: e.message }));
+        }
+      });
+      return;
+    }
+
+    // Web File Manager: Browse any folder on any drive
+    if (pathname === '/api/files' && req.method === 'GET') {
+      let targetPath = parsedUrl.searchParams.get('path');
+      const drives = this.getSystemDrives();
+      const shortcuts = this.getSystemShortcuts();
+
+      // If no path requested or root drives requested
+      if (!targetPath || targetPath === 'DRIVES' || targetPath === '/') {
+        const driveItems = drives.map(d => ({
+          name: d.name + ' Drive',
+          isDirectory: true,
+          isDrive: true,
+          size: 0,
+          mtime: new Date(),
+          path: d.path
+        }));
+
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({
+          currentDir: 'DRIVES',
+          parentDir: null,
+          isDrivesView: true,
+          files: driveItems,
+          drives,
+          shortcuts,
+          ftpRoot: this.ftpServer.rootDir
+        }));
+      }
+
+      // Normalize target path
+      let normalized = path.normalize(targetPath);
+      if (/^[A-Za-z]:$/.test(normalized)) {
+        normalized += '\\';
+      }
+
+      fs.readdir(normalized, { withFileTypes: true }, (err, items) => {
+        if (err) {
+          res.writeHead(500, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ error: err.message, currentDir: normalized, drives, shortcuts }));
+        }
+
+        // Calculate parent
+        let parentDir = path.dirname(normalized);
+        if (parentDir === normalized || /^[A-Za-z]:\\?$/.test(normalized)) {
+          parentDir = 'DRIVES'; // going up from C:\ goes back to Drives overview
+        }
+
+        const files = items.map(item => {
+          try {
+            const itemPath = path.join(normalized, item.name);
+            const isDir = item.isDirectory();
+            let size = 0;
+            let mtime = new Date();
+            try {
+              const stat = fs.statSync(itemPath);
+              size = isDir ? 0 : stat.size;
+              mtime = stat.mtime;
+            } catch (e) {}
+
+            return {
+              name: item.name,
+              isDirectory: isDir,
+              size,
+              mtime,
+              path: itemPath
+            };
+          } catch (e) {
+            return null;
+          }
+        }).filter(Boolean);
+
+        files.sort((a, b) => {
+          if (a.isDirectory && !b.isDirectory) return -1;
+          if (!a.isDirectory && b.isDirectory) return 1;
+          return a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
+        });
+
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({
+          currentDir: normalized,
+          parentDir,
+          isDrivesView: false,
+          files,
+          drives,
+          shortcuts,
+          ftpRoot: this.ftpServer.rootDir
+        }));
+      });
+      return;
+    }
+
+    // Web File Manager: Download any file
+    if (pathname === '/api/download' && req.method === 'GET') {
+      const filePath = parsedUrl.searchParams.get('file') || '';
+      try {
+        if (fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
+          const stat = fs.statSync(filePath);
+          res.writeHead(200, {
+            'Content-Type': 'application/octet-stream',
+            'Content-Disposition': `attachment; filename="${encodeURIComponent(path.basename(filePath))}"`,
+            'Content-Length': stat.size
+          });
+          fs.createReadStream(filePath).pipe(res);
+          return;
+        }
+      } catch (e) {}
+      res.writeHead(404, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'File not found or not accessible' }));
+      return;
+    }
+
+    // Web File Manager: Upload into current directory
+    if (pathname === '/api/upload' && req.method === 'POST') {
+      if (this.ftpServer.readOnly) {
+        res.writeHead(403, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ error: 'Server is read-only' }));
+      }
+
+      const fileName = parsedUrl.searchParams.get('name') || `upload_${Date.now()}.bin`;
+      const targetDir = parsedUrl.searchParams.get('dir') || os.homedir();
+      const destPath = path.join(targetDir, fileName);
+
+      try {
+        const writeStream = fs.createWriteStream(destPath);
+        let bytes = 0;
+
+        req.on('data', chunk => {
+          bytes += chunk.length;
+          this.ftpServer.bytesUploaded += chunk.length;
+        });
+
+        req.pipe(writeStream);
+
+        writeStream.on('finish', () => {
+          this.ftpServer.emit('file:uploaded', { file: fileName, size: bytes, client: 'WebClient' });
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ success: true, name: fileName, size: bytes, dir: targetDir }));
+        });
+
+        writeStream.on('error', (err) => {
+          res.writeHead(500, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: err.message }));
+        });
+      } catch (err) {
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: err.message }));
+      }
+      return;
+    }
+
+    // Web File Manager: Delete file or directory
+    if (pathname === '/api/delete' && req.method === 'DELETE') {
+      if (this.ftpServer.readOnly) {
+        res.writeHead(403, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ error: 'Server is read-only' }));
+      }
+
+      const targetPath = parsedUrl.searchParams.get('file') || '';
+      try {
+        if (fs.existsSync(targetPath)) {
+          const isDir = fs.statSync(targetPath).isDirectory();
+          if (isDir) {
+            fs.rmSync(targetPath, { recursive: true, force: true });
+          } else {
+            fs.unlinkSync(targetPath);
+          }
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ success: true }));
+        }
+      } catch (err) {
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ error: err.message }));
+      }
+      res.writeHead(404, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'File or directory not found' }));
+      return;
+    }
+
+    // Serve static files from publicDir
+    let safeStaticPath = path.normalize(path.join(this.publicDir, pathname === '/' ? 'index.html' : pathname));
+    if (!safeStaticPath.startsWith(this.publicDir)) {
+      res.writeHead(403);
+      res.end('Access denied');
+      return;
+    }
+
+    if (fs.existsSync(safeStaticPath) && fs.statSync(safeStaticPath).isFile()) {
+      const ext = path.extname(safeStaticPath).toLowerCase();
+      const mimeTypes = {
+        '.html': 'text/html; charset=utf-8',
+        '.js': 'text/javascript; charset=utf-8',
+        '.css': 'text/css; charset=utf-8',
+        '.json': 'application/json; charset=utf-8',
+        '.png': 'image/png',
+        '.jpg': 'image/jpeg',
+        '.svg': 'image/svg+xml',
+        '.ico': 'image/x-icon'
+      };
+      res.writeHead(200, { 'Content-Type': mimeTypes[ext] || 'application/octet-stream' });
+      fs.createReadStream(safeStaticPath).pipe(res);
+    } else {
+      // Fallback to index.html for SPA routing
+      const indexPath = path.join(this.publicDir, 'index.html');
+      if (fs.existsSync(indexPath)) {
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        fs.createReadStream(indexPath).pipe(res);
+      } else {
+        res.writeHead(404);
+        res.end('Not found');
+      }
+    }
+  }
+}
+
+module.exports = WebServer;

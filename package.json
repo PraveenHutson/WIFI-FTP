@@ -1,0 +1,26 @@
+{
+  "name": "matrixwifi-server",
+  "version": "1.0.0",
+  "description": "MatrixWifi-Server: Cross-platform WiFi FTP Server & Hub for Mobile Phone and Windows Laptop with Motion UI",
+  "main": "server/index.js",
+  "scripts": {
+    "start": "node server/index.js",
+    "dev": "node server/index.js"
+  },
+  "keywords": [
+    "matrixwifi",
+    "matrixwifi-server",
+    "ftp",
+    "wifi-ftp",
+    "file-transfer",
+    "android",
+    "windows",
+    "motion",
+    "cross-platform"
+  ],
+  "author": "",
+  "license": "MIT",
+  "dependencies": {
+    "qrcode": "^1.5.4"
+  }
+}

@@ -1,0 +1,10 @@
+Welcome to MatrixWifi-Server!
+------------------------------------
+You have successfully connected wirelessly across your local Wi-Fi.
+You can drag and drop files here to transfer between your mobile phone and Windows laptop.
+
+Features:
+- Full RFC 959 FTP / FTPS protocol support
+- High-speed passive mode (PASV) data transfers
+- Real-time animated transfer monitor & speedometer
+- Compatible with Windows File Explorer, FileZilla, Total Commander, and Web Browsers.

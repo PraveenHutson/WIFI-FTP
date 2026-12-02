@@ -252,6 +252,9 @@ class FtpServer extends EventEmitter {
       if (clientState.dataServer) {
         try { clientState.dataServer.close(); } catch (e) {}
       }
+      if (clientState.pendingDataSocket) {
+        try { clientState.pendingDataSocket.destroy(); } catch (e) {}
+      }
       if (clientState.dataSocket) {
         try { clientState.dataSocket.destroy(); } catch (e) {}
       }
@@ -379,30 +382,7 @@ class FtpServer extends EventEmitter {
       }
 
       case 'PASV': {
-        if (client.dataServer) {
-          try { client.dataServer.close(); } catch (e) {}
-        }
-        client.pendingDataSocket = null;
-        client.onDataSocketReady = null;
-
-        const dataServer = net.createServer();
-        dataServer.maxConnections = 1;
-
-        dataServer.on('connection', (sock) => {
-          client.pendingDataSocket = sock;
-          if (client.onDataSocketReady) {
-            const cb = client.onDataSocketReady;
-            client.onDataSocketReady = null;
-            client.pendingDataSocket = null;
-            cb(sock);
-          }
-        });
-
-        dataServer.listen(0, () => {
-          const pasvPort = dataServer.address().port;
-          client.dataServer = dataServer;
-          client.passiveMode = true;
-
+        this.createPassiveDataServer(client, send, (pasvPort) => {
           const p1 = Math.floor(pasvPort / 256);
           const p2 = pasvPort % 256;
           const hostIp = this.getPublicIp(client.socket);
@@ -410,38 +390,11 @@ class FtpServer extends EventEmitter {
 
           send(227, `Entering Passive Mode (${parts[0]},${parts[1]},${parts[2]},${parts[3]},${p1},${p2})`);
         });
-
-        dataServer.on('error', (err) => {
-          this.emit('log', { direction: 'ERR', clientId: client.id, message: `PASV error: ${err.message}` });
-          send(425, 'Cannot open data connection.');
-        });
         break;
       }
 
       case 'EPSV': {
-        if (client.dataServer) {
-          try { client.dataServer.close(); } catch (e) {}
-        }
-        client.pendingDataSocket = null;
-        client.onDataSocketReady = null;
-
-        const dataServer = net.createServer();
-        dataServer.maxConnections = 1;
-
-        dataServer.on('connection', (sock) => {
-          client.pendingDataSocket = sock;
-          if (client.onDataSocketReady) {
-            const cb = client.onDataSocketReady;
-            client.onDataSocketReady = null;
-            client.pendingDataSocket = null;
-            cb(sock);
-          }
-        });
-
-        dataServer.listen(0, () => {
-          const port = dataServer.address().port;
-          client.dataServer = dataServer;
-          client.passiveMode = true;
+        this.createPassiveDataServer(client, send, (port) => {
           send(229, `Entering Extended Passive Mode (|||${port}|)`);
         });
         break;
@@ -561,14 +514,18 @@ class FtpServer extends EventEmitter {
             });
 
             readStream.on('end', () => {
-              dataSocket.end();
+              if (!dataSocket.destroyed) dataSocket.end();
               send(226, 'Transfer complete.');
               this.emit('file:downloaded', { file: arg, size: bytesTransferred, client: client.id });
             });
 
-            readStream.on('error', (rErr) => {
+            readStream.on('error', () => {
               send(451, 'Error reading file.');
-              dataSocket.destroy();
+              if (!dataSocket.destroyed) dataSocket.destroy();
+            });
+
+            dataSocket.on('error', () => {
+              readStream.destroy();
             });
 
             readStream.pipe(dataSocket);
@@ -600,6 +557,10 @@ class FtpServer extends EventEmitter {
             this.emit('stats', { downloaded: this.bytesDownloaded, uploaded: this.bytesUploaded });
           });
 
+          dataSocket.on('error', () => {
+            writeStream.destroy();
+          });
+
           writeStream.on('finish', () => {
             send(226, 'File stored successfully.');
             this.emit('file:uploaded', { file: arg, size: bytesTransferred, client: client.id });
@@ -607,6 +568,7 @@ class FtpServer extends EventEmitter {
 
           writeStream.on('error', (err) => {
             send(451, `Error writing file: ${err.message}`);
+            if (!dataSocket.destroyed) dataSocket.destroy();
           });
 
           dataSocket.pipe(writeStream);
@@ -749,10 +711,59 @@ class FtpServer extends EventEmitter {
     }
   }
 
+  createPassiveDataServer(client, send, onListening) {
+    if (client.dataServer) {
+      try { client.dataServer.close(); } catch (e) {}
+    }
+    if (client.pendingDataSocket) {
+      try { client.pendingDataSocket.destroy(); } catch (e) {}
+    }
+    client.pendingDataSocket = null;
+    client.onDataSocketReady = null;
+
+    const dataServer = net.createServer();
+    dataServer.maxConnections = 1;
+
+    dataServer.on('connection', (sock) => {
+      // Guard passive sockets against ECONNRESET before and during active data transfers
+      sock.on('error', (err) => {
+        if (err && err.code !== 'ECONNRESET' && err.code !== 'EPIPE') {
+          this.emit('log', { direction: 'ERR', clientId: client.id, message: `Data socket error: ${err.message}` });
+        }
+        try { sock.destroy(); } catch (e) {}
+      });
+
+      client.pendingDataSocket = sock;
+      if (client.onDataSocketReady) {
+        const cb = client.onDataSocketReady;
+        client.onDataSocketReady = null;
+        client.pendingDataSocket = null;
+        cb(sock);
+      }
+    });
+
+    dataServer.listen(0, () => {
+      const addr = dataServer.address();
+      if (!addr) return;
+      client.dataServer = dataServer;
+      client.passiveMode = true;
+      onListening(addr.port);
+    });
+
+    dataServer.on('error', (err) => {
+      this.emit('log', { direction: 'ERR', clientId: client.id, message: `PASV error: ${err.message}` });
+      send(425, 'Cannot open data connection.');
+    });
+  }
+
   openDataConnection(client, send, callback) {
     if (client.passiveMode && client.dataServer) {
       send(150, 'Opening BINARY mode data connection.');
       const doneCallback = (socket) => {
+        if (socket.destroyed) {
+          send(426, 'Connection closed; transfer aborted.');
+          return;
+        }
         client.dataSocket = socket;
         socket.once('close', () => {
           if (client.dataServer) {
@@ -779,6 +790,9 @@ class FtpServer extends EventEmitter {
         callback(dataSocket);
       });
       dataSocket.on('error', (err) => {
+        if (err && err.code !== 'ECONNRESET' && err.code !== 'EPIPE') {
+          this.emit('log', { direction: 'ERR', clientId: client.id, message: `Active data socket error: ${err.message}` });
+        }
         send(425, 'Cannot open active data connection.');
       });
     } else {

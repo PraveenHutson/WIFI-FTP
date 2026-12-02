@@ -154,15 +154,25 @@ class FtpClientManager {
             throw new Error(`FTPS not supported by server: ${authRes.message}`);
           }
           const tlsSock = await new Promise((resTls, rejTls) => {
+            let tlsSettled = false;
             const upgraded = tls.connect({
               socket: rawSocket,
               rejectUnauthorized: false,
               servername: host
-            }, () => resTls(upgraded));
-            upgraded.once('error', rejTls);
+            }, () => {
+              tlsSettled = true;
+              resTls(upgraded);
+            });
+            upgraded.on('error', (err) => {
+              if (!tlsSettled) {
+                tlsSettled = true;
+                rejTls(err);
+              }
+            });
           });
           rawSocket.removeAllListeners('data');
           rawSocket.removeAllListeners('error');
+          rawSocket.on('error', () => {});
           rawSocket.removeAllListeners('close');
           rawSocket.removeAllListeners('timeout');
           session.socket = tlsSock;
@@ -289,11 +299,25 @@ class FtpClientManager {
     const dataHost = session.config.host;
 
     return new Promise((resolve, reject) => {
+      let settled = false;
       const sock = session.useTls
-        ? tls.connect({ host: dataHost, port: dataPort, rejectUnauthorized: false, servername: dataHost }, () => resolve(sock))
-        : net.connect({ host: dataHost, port: dataPort }, () => resolve(sock));
+        ? tls.connect({ host: dataHost, port: dataPort, rejectUnauthorized: false, servername: dataHost }, () => {
+            settled = true;
+            resolve(sock);
+          })
+        : net.connect({ host: dataHost, port: dataPort }, () => {
+            settled = true;
+            resolve(sock);
+          });
       sock.setTimeout(20000);
-      sock.once('error', reject);
+      sock.on('error', (err) => {
+        if (!settled) {
+          settled = true;
+          reject(err);
+        } else {
+          try { sock.destroy(); } catch (_) {}
+        }
+      });
     });
   }
 

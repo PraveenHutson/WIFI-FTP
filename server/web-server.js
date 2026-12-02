@@ -83,10 +83,28 @@ class WebServer {
     return new Promise((resolve, reject) => {
       this.server = http.createServer((req, res) => this.handleRequest(req, res));
       this.server.on('error', reject);
+      this.server.on('clientError', (_err, socket) => {
+        if (socket && !socket.destroyed) {
+          socket.destroy();
+        }
+      });
       this.server.listen(this.port, '0.0.0.0', () => {
         resolve(this.port);
       });
     });
+  }
+
+  pipeFileStream(stream, res) {
+    res.on('close', () => {
+      if (!stream.destroyed) stream.destroy();
+    });
+    stream.on('error', () => {
+      if (!res.headersSent) {
+        res.writeHead(500);
+      }
+      if (!res.writableEnded) res.end();
+    });
+    stream.pipe(res);
   }
 
   stop() {
@@ -643,7 +661,7 @@ class WebServer {
               'Content-Disposition': 'inline',
               'Cache-Control': 'public, max-age=3600'
             });
-            fs.createReadStream(filePath, { start, end }).pipe(res);
+            this.pipeFileStream(fs.createReadStream(filePath, { start, end }), res);
             return;
           }
 
@@ -654,7 +672,7 @@ class WebServer {
             'Content-Disposition': 'inline',
             'Cache-Control': 'public, max-age=3600'
           });
-          fs.createReadStream(filePath).pipe(res);
+          this.pipeFileStream(fs.createReadStream(filePath), res);
           return;
         }
       } catch (e) {}
@@ -674,7 +692,7 @@ class WebServer {
             'Content-Disposition': `attachment; filename="${encodeURIComponent(path.basename(filePath))}"`,
             'Content-Length': stat.size
           });
-          fs.createReadStream(filePath).pipe(res);
+          this.pipeFileStream(fs.createReadStream(filePath), res);
           return;
         }
       } catch (e) {}
@@ -771,13 +789,13 @@ class WebServer {
         '.ico': 'image/x-icon'
       };
       res.writeHead(200, { 'Content-Type': mimeTypes[ext] || 'application/octet-stream' });
-      fs.createReadStream(safeStaticPath).pipe(res);
+      this.pipeFileStream(fs.createReadStream(safeStaticPath), res);
     } else {
       // Fallback to index.html for SPA routing
       const indexPath = path.join(this.publicDir, 'index.html');
       if (fs.existsSync(indexPath)) {
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-        fs.createReadStream(indexPath).pipe(res);
+        this.pipeFileStream(fs.createReadStream(indexPath), res);
       } else {
         res.writeHead(404);
         res.end('Not found');

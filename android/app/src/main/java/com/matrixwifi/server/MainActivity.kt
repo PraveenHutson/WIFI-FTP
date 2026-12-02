@@ -10,7 +10,9 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.provider.MediaStore
 import android.provider.Settings
+import android.webkit.PermissionRequest
 import android.webkit.URLUtil
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -29,6 +31,17 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var webView: WebView
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
+    private var pendingWebPermissionRequest: PermissionRequest? = null
+
+    private val cameraPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val req = pendingWebPermissionRequest
+        pendingWebPermissionRequest = null
+        if (req != null) {
+            if (granted) req.grant(req.resources) else req.deny()
+        }
+    }
 
     private val fileChooserLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -101,6 +114,24 @@ class MainActivity : AppCompatActivity() {
         }
 
         webView.webChromeClient = object : WebChromeClient() {
+            override fun onPermissionRequest(request: PermissionRequest?) {
+                if (request == null) return
+                val needsCamera = request.resources.contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE)
+                if (needsCamera) {
+                    runOnUiThread {
+                        if (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                            request.grant(request.resources)
+                        } else {
+                            pendingWebPermissionRequest?.deny()
+                            pendingWebPermissionRequest = request
+                            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                        }
+                    }
+                } else {
+                    request.deny()
+                }
+            }
+
             override fun onShowFileChooser(
                 webView: WebView?,
                 callback: ValueCallback<Array<Uri>>?,
@@ -110,12 +141,21 @@ class MainActivity : AppCompatActivity() {
                 filePathCallback = callback
                 return try {
                     val allowMulti = fileChooserParams?.mode == FileChooserParams.MODE_OPEN_MULTIPLE
+                    val acceptTypes = fileChooserParams?.acceptTypes ?: emptyArray()
+                    val wantsImageOnly = acceptTypes.any { it.startsWith("image/") }
                     val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
                         addCategory(Intent.CATEGORY_OPENABLE)
-                        type = "*/*"
+                        type = if (wantsImageOnly) "image/*" else "*/*"
                         putExtra(Intent.EXTRA_ALLOW_MULTIPLE, allowMulti)
                     }
-                    fileChooserLauncher.launch(Intent.createChooser(intent, "Select files to transfer"))
+                    val chooser = Intent.createChooser(intent, if (wantsImageOnly) "Select QR image" else "Select files to transfer")
+                    if (wantsImageOnly && fileChooserParams?.isCaptureEnabled == true) {
+                        val camIntent = Intent(MediaStore.ACTION_IMAGE_CAPTURE)
+                        if (camIntent.resolveActivity(packageManager) != null) {
+                            chooser.putExtra(Intent.EXTRA_INITIAL_INTENTS, arrayOf(camIntent))
+                        }
+                    }
+                    fileChooserLauncher.launch(chooser)
                     true
                 } catch (e: Exception) {
                     filePathCallback = null

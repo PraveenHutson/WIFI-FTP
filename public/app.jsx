@@ -137,6 +137,12 @@ const { useState, useEffect, useRef } = React;
           <path strokeLinecap="round" strokeLinejoin="round" d="M4 16.5l5-4.5 3.5 3 3-2.5 5 4" />
         </svg>
       ),
+      Camera: ({ className = "w-4 h-4" }) => (
+        <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.6}>
+          <path strokeLinecap="round" strokeLinejoin="round" d="M4 8.5A2.5 2.5 0 016.5 6h1.6l1.3-2h5.2l1.3 2h1.6A2.5 2.5 0 0120 8.5v9A2.5 2.5 0 0117.5 20h-11A2.5 2.5 0 014 17.5v-9z" />
+          <circle cx="12" cy="12.5" r="3.2" />
+        </svg>
+      ),
       Close: ({ className = "w-4 h-4" }) => (
         <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}>
           <path strokeLinecap="round" d="M6 6l12 12M18 6L6 18" />
@@ -247,6 +253,11 @@ const { useState, useEffect, useRef } = React;
       const [clientLocalLoading, setClientLocalLoading] = useState(false);
       const [clientLocalSelected, setClientLocalSelected] = useState([]);
       const [clientPaneView, setClientPaneView] = useState('split');
+      const [qrScanOpen, setQrScanOpen] = useState(false);
+      const [qrScanStatus, setQrScanStatus] = useState('idle');
+      const [qrScanError, setQrScanError] = useState('');
+      const [qrScanAutoConnect, setQrScanAutoConnect] = useState(true);
+      const [qrManualInput, setQrManualInput] = useState('');
       const [settings, setSettings] = useState({
         port: 2121,
         user: 'admin',
@@ -257,6 +268,11 @@ const { useState, useEffect, useRef } = React;
       });
 
       const logContainerRef = useRef(null);
+      const qrVideoRef = useRef(null);
+      const qrCanvasRef = useRef(null);
+      const qrStreamRef = useRef(null);
+      const qrScanTimerRef = useRef(null);
+      const qrFileInputRef = useRef(null);
 
       const showToast = (message, tone = 'info') => {
         setToast({ message, tone, id: Date.now() });
@@ -488,7 +504,7 @@ const { useState, useEffect, useRef } = React;
           if (res.ok && data.success) {
             setClientStatus(data.status);
             showToast(`Connected to ${cfg.host}:${cfg.port}`, 'success');
-            fetchRemoteFiles('/');
+            fetchRemoteFiles(cfg.initialDir || '/');
           } else {
             showToast(data.error || 'Failed to connect', 'error');
           }
@@ -498,6 +514,263 @@ const { useState, useEffect, useRef } = React;
           setClientConnecting(false);
         }
       };
+
+      const stopQrCamera = () => {
+        if (qrScanTimerRef.current) {
+          clearInterval(qrScanTimerRef.current);
+          qrScanTimerRef.current = null;
+        }
+        if (qrStreamRef.current) {
+          try {
+            qrStreamRef.current.getTracks().forEach(t => t.stop());
+          } catch (_) {}
+          qrStreamRef.current = null;
+        }
+        if (qrVideoRef.current) {
+          try { qrVideoRef.current.srcObject = null; } catch (_) {}
+        }
+      };
+
+      const parseFtpQrPayload = (raw) => {
+        const text = (raw || '').trim();
+        if (!text) return null;
+
+        // JSON payload support: {"host":"...","port":2121,...}
+        if (text.startsWith('{') && text.endsWith('}')) {
+          try {
+            const obj = JSON.parse(text);
+            if (obj && obj.host) {
+              return {
+                name: obj.name || `QR ${obj.host}`,
+                protocol: String(obj.protocol || 'ftp').toLowerCase() === 'ftps' ? 'ftps' : 'ftp',
+                host: String(obj.host).trim(),
+                port: parseInt(obj.port, 10) || 2121,
+                user: obj.user || 'anonymous',
+                password: obj.password || '',
+                initialDir: obj.path || '/'
+              };
+            }
+          } catch (_) {}
+        }
+
+        const hasScheme = /^[a-z]+:\/\//i.test(text);
+        const normalized = hasScheme ? text : `ftp://${text}`;
+        try {
+          const parsed = new URL(normalized);
+          const scheme = parsed.protocol.replace(':', '').toLowerCase();
+          if (!parsed.hostname) return null;
+
+          const isWebQr = scheme === 'http' || scheme === 'https';
+          const protocol = scheme === 'ftps' ? 'ftps' : 'ftp';
+          const port = isWebQr
+            ? 2121
+            : (parseInt(parsed.port, 10) || (hasScheme ? 2121 : 2121));
+          const user = parsed.username
+            ? decodeURIComponent(parsed.username)
+            : (clientForm.user || 'anonymous');
+          const password = parsed.password
+            ? decodeURIComponent(parsed.password)
+            : (parsed.username ? '' : (clientForm.password || ''));
+          const cleanPath = parsed.pathname && parsed.pathname !== '/' ? decodeURIComponent(parsed.pathname) : '/';
+
+          return {
+            name: `QR ${parsed.hostname}`,
+            protocol,
+            host: parsed.hostname,
+            port,
+            user,
+            password,
+            initialDir: isWebQr ? '/' : cleanPath,
+            fromWebQr: isWebQr
+          };
+        } catch (_) {
+          return null;
+        }
+      };
+
+      const handleQrDecodedText = (rawText) => {
+        const parsed = parseFtpQrPayload(rawText);
+        if (!parsed) {
+          setQrScanError(`Unrecognized QR content: "${String(rawText).slice(0, 60)}"`);
+          return false;
+        }
+        stopQrCamera();
+        setQrScanOpen(false);
+        setQrScanStatus('idle');
+        setQrScanError('');
+        setQrManualInput('');
+
+        const nextForm = {
+          name: parsed.name,
+          protocol: parsed.protocol,
+          host: parsed.host,
+          port: parsed.port,
+          user: parsed.user,
+          password: parsed.password
+        };
+        setClientForm(nextForm);
+
+        if (parsed.fromWebQr) {
+          showToast(`Detected web QR — filled FTP host ${parsed.host}:${parsed.port}`, 'info');
+        } else {
+          showToast(`Scanned ${parsed.protocol.toUpperCase()} QR: ${parsed.host}:${parsed.port}`, 'success');
+        }
+
+        if (qrScanAutoConnect) {
+          connectFtpClient({ ...nextForm, initialDir: parsed.initialDir });
+        }
+        return true;
+      };
+
+      const decodeQrFromCanvas = async (canvas) => {
+        if (!canvas || !canvas.width || !canvas.height) return null;
+        if (typeof window.BarcodeDetector === 'function') {
+          try {
+            const detector = new window.BarcodeDetector({ formats: ['qr_code'] });
+            const codes = await detector.detect(canvas);
+            if (codes && codes.length > 0 && codes[0].rawValue) {
+              return codes[0].rawValue;
+            }
+          } catch (_) {}
+        }
+        if (typeof window.jsQR === 'function') {
+          try {
+            const ctx = canvas.getContext('2d', { willReadFrequently: true });
+            const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+            const code = window.jsQR(imgData.data, canvas.width, canvas.height, {
+              inversionAttempts: 'attemptBoth'
+            });
+            if (code && code.data) return code.data;
+          } catch (_) {}
+        }
+        return null;
+      };
+
+      const handleQrFileChange = (e) => {
+        const file = e.target.files?.[0];
+        e.target.value = '';
+        if (!file) return;
+        setQrScanError('');
+        setQrScanStatus('decoding');
+
+        const url = URL.createObjectURL(file);
+        const img = new Image();
+        img.onload = async () => {
+          try {
+            const maxDim = 1200;
+            const scale = Math.min(1, maxDim / Math.max(img.width, img.height, 1));
+            const w = Math.max(1, Math.round(img.width * scale));
+            const h = Math.max(1, Math.round(img.height * scale));
+            const canvas = qrCanvasRef.current || document.createElement('canvas');
+            canvas.width = w;
+            canvas.height = h;
+            const ctx = canvas.getContext('2d', { willReadFrequently: true });
+            ctx.drawImage(img, 0, 0, w, h);
+
+            let raw = await decodeQrFromCanvas(canvas);
+            // Retry with a tighter center crop in case the QR is small inside a distant camera shot
+            if (!raw && Math.min(w, h) > 300) {
+              const cropSize = Math.round(Math.min(w, h) * 0.6);
+              const sx = Math.round((w - cropSize) / 2);
+              const sy = Math.round((h - cropSize) / 2);
+              canvas.width = cropSize;
+              canvas.height = cropSize;
+              ctx.drawImage(img, sx, sy, cropSize, cropSize, 0, 0, cropSize, cropSize);
+              raw = await decodeQrFromCanvas(canvas);
+            }
+            if (raw) {
+              handleQrDecodedText(raw);
+            } else {
+              setQrScanStatus('camera_unavailable');
+              setQrScanError('No QR code detected in that photo. Move closer or brighten the screen and try again.');
+            }
+          } catch (err) {
+            setQrScanStatus('camera_unavailable');
+            setQrScanError('Could not read QR image: ' + err.message);
+          } finally {
+            URL.revokeObjectURL(url);
+          }
+        };
+        img.onerror = () => {
+          URL.revokeObjectURL(url);
+          setQrScanStatus('camera_unavailable');
+          setQrScanError('Invalid image selected.');
+        };
+        img.src = url;
+      };
+
+      useEffect(() => {
+        if (!qrScanOpen || activeTab !== 'client') {
+          stopQrCamera();
+          return;
+        }
+
+        let cancelled = false;
+        const startLiveCamera = async () => {
+          setQrScanError('');
+          if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+            setQrScanStatus('camera_unavailable');
+            return;
+          }
+          setQrScanStatus('starting');
+          try {
+            const stream = await navigator.mediaDevices.getUserMedia({
+              video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
+              audio: false
+            });
+            if (cancelled) {
+              stream.getTracks().forEach(t => t.stop());
+              return;
+            }
+            qrStreamRef.current = stream;
+            const video = qrVideoRef.current;
+            if (video) {
+              video.srcObject = stream;
+              await video.play().catch(() => {});
+            }
+            setQrScanStatus('scanning');
+
+            let busyFrame = false;
+            qrScanTimerRef.current = setInterval(async () => {
+              if (busyFrame || cancelled) return;
+              const v = qrVideoRef.current;
+              const c = qrCanvasRef.current;
+              if (!v || !c || v.readyState < 2 || !v.videoWidth) return;
+              busyFrame = true;
+              try {
+                const maxSide = 720;
+                const scale = Math.min(1, maxSide / Math.max(v.videoWidth, v.videoHeight));
+                c.width = Math.round(v.videoWidth * scale);
+                c.height = Math.round(v.videoHeight * scale);
+                const ctx = c.getContext('2d', { willReadFrequently: true });
+                ctx.drawImage(v, 0, 0, c.width, c.height);
+                const raw = await decodeQrFromCanvas(c);
+                if (raw && !cancelled) {
+                  handleQrDecodedText(raw);
+                }
+              } finally {
+                busyFrame = false;
+              }
+            }, 240);
+          } catch (err) {
+            if (!cancelled) {
+              setQrScanStatus('camera_unavailable');
+              setQrScanError(
+                window.isSecureContext
+                  ? `Camera unavailable (${err.message}). Use Take / Pick QR Photo below.`
+                  : 'Live camera needs HTTPS or Android App; tap Take QR Photo below to scan over Wi-Fi.'
+              );
+            }
+          }
+        };
+
+        const t = setTimeout(startLiveCamera, 60);
+        return () => {
+          cancelled = true;
+          clearTimeout(t);
+          stopQrCamera();
+        };
+      }, [qrScanOpen, activeTab]);
 
       const disconnectFtpClient = async () => {
         try {
@@ -916,6 +1189,14 @@ const { useState, useEffect, useRef } = React;
       };
 
       const selectableFiles = files.filter(f => !f.isDirectory && !f.isDrive);
+      const sumSelectedBytes = (items, selectedPaths) =>
+        items.filter(f => !f.isDirectory && selectedPaths.includes(f.path)).reduce((acc, f) => acc + (Number(f.size) || 0), 0);
+      const selectedFilesBytes = sumSelectedBytes(selectableFiles, selectedFiles);
+      const clientLocalSelectable = clientLocalFiles.filter(f => !f.isDirectory && !f.isDrive);
+      const clientLocalSelectedBytes = sumSelectedBytes(clientLocalSelectable, clientLocalSelected);
+      const visibleRemoteFiles = remoteFiles.filter(f => showHiddenFiles || !f.name.startsWith('.'));
+      const remoteSelectable = visibleRemoteFiles.filter(f => !f.isDirectory);
+      const remoteSelectedBytes = sumSelectedBytes(remoteSelectable, remoteSelected);
 
       const toggleFileSelection = (filePath) => {
         setSelectedFiles(prev =>
@@ -1169,7 +1450,7 @@ const { useState, useEffect, useRef } = React;
             {activeTab === 'hub' && (
               <div className="space-y-6">
                 {/* Signature Hero Transceiver Console */}
-                <section className="relative overflow-hidden rounded-3xl panel-surface p-6 sm:p-10">
+                <section className="relative overflow-hidden rounded-3xl panel-surface p-4 sm:p-10">
                   <div
                     className="pointer-events-none absolute -top-32 right-0 w-96 h-96 rounded-full opacity-20 blur-3xl"
                     style={{ background: status?.isRunning ? 'radial-gradient(circle, #4D8EFF 0%, transparent 70%)' : 'radial-gradient(circle, #3B4254 0%, transparent 70%)' }}
@@ -1194,10 +1475,10 @@ const { useState, useEffect, useRef } = React;
                       {/* Two Tactile Endpoint Wells */}
                       <div className="space-y-2.5">
                         {/* FTP Address */}
-                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 p-3 sm:p-2.5 sm:pl-4 rounded-2xl recessed-well">
-                          <div className="flex items-start sm:items-center gap-3 min-w-0 w-full sm:w-auto sm:flex-1">
-                            <span className="text-xs font-medium text-[#7F8799] w-20 whitespace-nowrap flex-shrink-0 pt-0.5 sm:pt-0">FTP host</span>
-                            <span className="font-mono text-xs sm:text-sm text-[#F4F5F7] select-all break-all sm:truncate">
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 p-2.5 sm:pl-4 rounded-2xl recessed-well">
+                          <div className="flex items-center gap-2 sm:gap-3 min-w-0 w-full sm:w-auto sm:flex-1">
+                            <span className="text-[11px] sm:text-xs font-medium text-[#7F8799] w-[58px] sm:w-20 whitespace-nowrap flex-shrink-0">FTP host</span>
+                            <span className="font-mono text-[11px] sm:text-sm tracking-[-0.02em] sm:tracking-normal text-[#F4F5F7] select-all whitespace-nowrap overflow-x-auto no-scrollbar sm:truncate min-w-0 flex-1">
                               {primaryUrl}
                             </span>
                           </div>
@@ -1220,14 +1501,14 @@ const { useState, useEffect, useRef } = React;
                         </div>
 
                         {/* Phone Browser Address */}
-                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 p-3 sm:p-2.5 sm:pl-4 rounded-2xl recessed-well">
-                          <div className="flex items-start sm:items-center gap-3 min-w-0 w-full sm:w-auto sm:flex-1">
-                            <span className="text-xs font-medium text-[#7F8799] w-20 whitespace-nowrap flex-shrink-0 pt-0.5 sm:pt-0">Phone web</span>
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 p-2.5 sm:pl-4 rounded-2xl recessed-well">
+                          <div className="flex items-center gap-2 sm:gap-3 min-w-0 w-full sm:w-auto sm:flex-1">
+                            <span className="text-[11px] sm:text-xs font-medium text-[#7F8799] w-[58px] sm:w-20 whitespace-nowrap flex-shrink-0">Phone web</span>
                             <a
                               href={webUrl}
                               target="_blank"
                               rel="noreferrer"
-                              className="font-mono text-xs sm:text-sm text-[#6DA2FF] hover:text-[#93BCFF] break-all sm:truncate transition-colors"
+                              className="font-mono text-[11px] sm:text-sm tracking-[-0.02em] sm:tracking-normal text-[#6DA2FF] hover:text-[#93BCFF] whitespace-nowrap overflow-x-auto no-scrollbar sm:truncate min-w-0 flex-1 transition-colors"
                             >
                               {webUrl}
                             </a>
@@ -1818,10 +2099,17 @@ const { useState, useEffect, useRef } = React;
                         }`}>
                           {selectedFiles.length > 0 && <Icons.Check className="w-3 h-3" />}
                         </span>
-                        <span>
-                          {selectedFiles.length > 0
-                            ? `${selectedFiles.length} of ${selectableFiles.length} files selected`
-                            : `Select all files (${selectableFiles.length})`}
+                        <span className="flex items-center gap-2 flex-wrap">
+                          <span>
+                            {selectedFiles.length > 0
+                              ? `${selectedFiles.length} ${selectedFiles.length === 1 ? 'file' : 'files'} selected`
+                              : `Select all files (${selectableFiles.length})`}
+                          </span>
+                          {selectedFiles.length > 0 && (
+                            <span className="font-mono text-[11px] px-2 py-0.5 rounded-md recessed-well text-[#6DA2FF] tabular-nums">
+                              {formatBytes(selectedFilesBytes)}
+                            </span>
+                          )}
                         </span>
                       </button>
 
@@ -2147,7 +2435,19 @@ const { useState, useEffect, useRef } = React;
                       </p>
                     </div>
 
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <motion.button
+                        whileTap={{ scale: 0.96 }}
+                        type="button"
+                        onClick={() => {
+                          setQrScanError('');
+                          setQrScanOpen(true);
+                        }}
+                        className="px-3.5 py-1.5 rounded-xl bg-[#4D8EFF] hover:bg-[#629BFF] text-xs font-semibold text-white flex items-center gap-1.5 shadow-sm transition-colors"
+                      >
+                        <Icons.QrCode className="w-3.5 h-3.5" />
+                        <span>Scan QR</span>
+                      </motion.button>
                       <button
                         type="button"
                         onClick={() => {
@@ -2393,26 +2693,60 @@ const { useState, useEffect, useRef } = React;
                         </div>
                       </div>
 
-                      {/* Local Batch Upload Action Bar */}
-                      {clientLocalSelected.length > 0 && (
-                        <div className="px-4 py-2 bg-[#4D8EFF]/10 border-b border-[#1E222D] flex items-center justify-between gap-2">
-                          <span className="text-xs font-medium text-[#F4F5F7]">{clientLocalSelected.length} selected</span>
-                          <div className="flex items-center gap-2">
-                            <button
-                              disabled={clientTransferBusy || !clientStatus.connected}
-                              onClick={() => transferSelectedClientFiles('upload')}
-                              className="px-3 py-1 rounded-lg bg-[#4D8EFF] hover:bg-[#629BFF] disabled:opacity-50 text-xs font-semibold text-white flex items-center gap-1.5"
-                            >
-                              <Icons.Upload className="w-3.5 h-3.5" />
-                              <span>Upload to remote</span>
-                            </button>
-                            <button
-                              onClick={() => setClientLocalSelected([])}
-                              className="text-xs text-[#9BA3B4] hover:text-white px-2"
-                            >
-                              Clear
-                            </button>
-                          </div>
+                      {/* Local Batch Selection & Upload Action Bar */}
+                      {(clientLocalSelectable.length > 0 || clientLocalSelected.length > 0) && (
+                        <div className={`px-4 py-2 border-b border-[#1E222D] flex flex-wrap items-center justify-between gap-2 ${
+                          clientLocalSelected.length > 0 ? 'bg-[#4D8EFF]/10' : 'bg-[#0E1016]'
+                        }`}>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (clientLocalSelected.length === clientLocalSelectable.length) {
+                                setClientLocalSelected([]);
+                              } else {
+                                setClientLocalSelected(clientLocalSelectable.map(f => f.path));
+                              }
+                            }}
+                            className="flex items-center gap-2 text-xs font-medium text-[#F4F5F7] hover:text-white"
+                          >
+                            <span className={`w-4 h-4 rounded border flex items-center justify-center transition-colors ${
+                              clientLocalSelectable.length > 0 && clientLocalSelected.length === clientLocalSelectable.length
+                                ? 'bg-[#4D8EFF] border-[#4D8EFF] text-white'
+                                : clientLocalSelected.length > 0
+                                  ? 'bg-[#4D8EFF]/30 border-[#4D8EFF] text-white'
+                                  : 'border-[#384052] bg-[#090A0D]'
+                            }`}>
+                              {clientLocalSelected.length > 0 && <Icons.Check className="w-3 h-3" />}
+                            </span>
+                            <span>
+                              {clientLocalSelected.length > 0
+                                ? `${clientLocalSelected.length} ${clientLocalSelected.length === 1 ? 'file' : 'files'}`
+                                : `Select all (${clientLocalSelectable.length})`}
+                            </span>
+                            {clientLocalSelected.length > 0 && (
+                              <span className="font-mono text-[11px] px-2 py-0.5 rounded-md recessed-well text-[#6DA2FF] tabular-nums">
+                                {formatBytes(clientLocalSelectedBytes)}
+                              </span>
+                            )}
+                          </button>
+                          {clientLocalSelected.length > 0 && (
+                            <div className="flex items-center gap-2">
+                              <button
+                                disabled={clientTransferBusy || !clientStatus.connected}
+                                onClick={() => transferSelectedClientFiles('upload')}
+                                className="px-3 py-1 rounded-lg bg-[#4D8EFF] hover:bg-[#629BFF] disabled:opacity-50 text-xs font-semibold text-white flex items-center gap-1.5"
+                              >
+                                <Icons.Upload className="w-3.5 h-3.5" />
+                                <span>Upload to remote</span>
+                              </button>
+                              <button
+                                onClick={() => setClientLocalSelected([])}
+                                className="text-xs text-[#9BA3B4] hover:text-white px-2"
+                              >
+                                Clear
+                              </button>
+                            </div>
+                          )}
                         </div>
                       )}
 
@@ -2519,26 +2853,60 @@ const { useState, useEffect, useRef } = React;
                         )}
                       </div>
 
-                      {/* Remote Batch Download Action Bar */}
-                      {remoteSelected.length > 0 && (
-                        <div className="px-4 py-2 bg-[#28D17C]/10 border-b border-[#1E222D] flex items-center justify-between gap-2">
-                          <span className="text-xs font-medium text-[#F4F5F7]">{remoteSelected.length} selected</span>
-                          <div className="flex items-center gap-2">
-                            <button
-                              disabled={clientTransferBusy}
-                              onClick={() => transferSelectedClientFiles('download')}
-                              className="px-3 py-1 rounded-lg bg-[#28D17C] hover:bg-[#34DF8A] disabled:opacity-50 text-xs font-semibold text-[#090A0D] flex items-center gap-1.5"
-                            >
-                              <Icons.Download className="w-3.5 h-3.5" />
-                              <span>Save to local</span>
-                            </button>
-                            <button
-                              onClick={() => setRemoteSelected([])}
-                              className="text-xs text-[#9BA3B4] hover:text-white px-2"
-                            >
-                              Clear
-                            </button>
-                          </div>
+                      {/* Remote Batch Selection & Download Action Bar */}
+                      {clientStatus.connected && (remoteSelectable.length > 0 || remoteSelected.length > 0) && (
+                        <div className={`px-4 py-2 border-b border-[#1E222D] flex flex-wrap items-center justify-between gap-2 ${
+                          remoteSelected.length > 0 ? 'bg-[#28D17C]/10' : 'bg-[#0E1016]'
+                        }`}>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (remoteSelected.length === remoteSelectable.length) {
+                                setRemoteSelected([]);
+                              } else {
+                                setRemoteSelected(remoteSelectable.map(f => f.path));
+                              }
+                            }}
+                            className="flex items-center gap-2 text-xs font-medium text-[#F4F5F7] hover:text-white"
+                          >
+                            <span className={`w-4 h-4 rounded border flex items-center justify-center transition-colors ${
+                              remoteSelectable.length > 0 && remoteSelected.length === remoteSelectable.length
+                                ? 'bg-[#28D17C] border-[#28D17C] text-[#090A0D]'
+                                : remoteSelected.length > 0
+                                  ? 'bg-[#28D17C]/30 border-[#28D17C] text-white'
+                                  : 'border-[#384052] bg-[#090A0D]'
+                            }`}>
+                              {remoteSelected.length > 0 && <Icons.Check className="w-3 h-3" />}
+                            </span>
+                            <span>
+                              {remoteSelected.length > 0
+                                ? `${remoteSelected.length} ${remoteSelected.length === 1 ? 'file' : 'files'}`
+                                : `Select all (${remoteSelectable.length})`}
+                            </span>
+                            {remoteSelected.length > 0 && (
+                              <span className="font-mono text-[11px] px-2 py-0.5 rounded-md recessed-well text-[#34DF8A] tabular-nums">
+                                {formatBytes(remoteSelectedBytes)}
+                              </span>
+                            )}
+                          </button>
+                          {remoteSelected.length > 0 && (
+                            <div className="flex items-center gap-2">
+                              <button
+                                disabled={clientTransferBusy}
+                                onClick={() => transferSelectedClientFiles('download')}
+                                className="px-3 py-1 rounded-lg bg-[#28D17C] hover:bg-[#34DF8A] disabled:opacity-50 text-xs font-semibold text-[#090A0D] flex items-center gap-1.5"
+                              >
+                                <Icons.Download className="w-3.5 h-3.5" />
+                                <span>Save to local</span>
+                              </button>
+                              <button
+                                onClick={() => setRemoteSelected([])}
+                                className="text-xs text-[#9BA3B4] hover:text-white px-2"
+                              >
+                                Clear
+                              </button>
+                            </div>
+                          )}
                         </div>
                       )}
 
@@ -3124,6 +3492,145 @@ const { useState, useEffect, useRef } = React;
                       ? 'Point your phone camera here to open the web file explorer in Chrome or Safari.'
                       : 'Scan or paste into Solid Explorer, Cx File Explorer, or Windows File Explorer.'}
                   </p>
+                </motion.div>
+              </div>
+            )}
+          </AnimatePresence>
+
+          {/* FTP Client QR Code Scanner Modal */}
+          <AnimatePresence>
+            {qrScanOpen && (
+              <div
+                onClick={() => { stopQrCamera(); setQrScanOpen(false); }}
+                className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm"
+              >
+                <motion.div
+                  initial={{ opacity: 0, scale: 0.94 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  exit={{ opacity: 0, scale: 0.94 }}
+                  transition={{ type: 'spring', stiffness: 360, damping: 28 }}
+                  onClick={e => e.stopPropagation()}
+                  className="panel-surface p-5 sm:p-6 rounded-3xl max-w-md w-full space-y-4"
+                >
+                  <div className="flex items-center justify-between">
+                    <div className="text-left">
+                      <h4 className="font-semibold text-base text-[#F4F5F7]">Scan FTP QR code</h4>
+                      <p className="text-xs text-[#7F8799]">Point at the Server Hub QR on your other device</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => { stopQrCamera(); setQrScanOpen(false); }}
+                      className="w-8 h-8 rounded-xl bay-surface text-[#8E95A5] hover:text-[#F4F5F7] flex items-center justify-center transition-colors"
+                    >
+                      <Icons.Close className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  {/* Live Camera Viewfinder */}
+                  <div className="relative rounded-2xl overflow-hidden recessed-well aspect-square max-h-64 w-full flex items-center justify-center bg-[#090A0D]">
+                    <video
+                      ref={qrVideoRef}
+                      playsInline
+                      muted
+                      autoPlay
+                      className={`w-full h-full object-cover ${qrScanStatus === 'scanning' ? 'opacity-100' : 'opacity-0 pointer-events-none absolute inset-0'}`}
+                    />
+                    <canvas ref={qrCanvasRef} className="hidden" />
+
+                    {/* Targeting Reticle Overlay when camera is active */}
+                    {qrScanStatus === 'scanning' && (
+                      <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+                        <div className="w-44 h-44 relative">
+                          <span className="absolute top-0 left-0 w-6 h-6 border-t-2 border-l-2 border-[#4D8EFF] rounded-tl-lg" />
+                          <span className="absolute top-0 right-0 w-6 h-6 border-t-2 border-r-2 border-[#4D8EFF] rounded-tr-lg" />
+                          <span className="absolute bottom-0 left-0 w-6 h-6 border-b-2 border-l-2 border-[#4D8EFF] rounded-bl-lg" />
+                          <span className="absolute bottom-0 right-0 w-6 h-6 border-b-2 border-r-2 border-[#4D8EFF] rounded-br-lg" />
+                        </div>
+                      </div>
+                    )}
+
+                    {qrScanStatus !== 'scanning' && (
+                      <div className="p-5 text-center space-y-3 z-10">
+                        <div className="w-12 h-12 rounded-2xl bay-surface flex items-center justify-center text-[#4D8EFF] mx-auto">
+                          <Icons.Camera className="w-6 h-6" />
+                        </div>
+                        <div className="space-y-1">
+                          <div className="text-xs font-semibold text-[#E5E7EB]">
+                            {qrScanStatus === 'starting'
+                              ? 'Starting camera...'
+                              : qrScanStatus === 'decoding'
+                                ? 'Reading QR code...'
+                                : 'Scan via camera photo or image'}
+                          </div>
+                          <p className="text-[11px] text-[#7F8799] leading-relaxed">
+                            {qrScanError || 'Tap below to snap a photo of the peer QR code or pick a QR screenshot.'}
+                          </p>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {qrScanError && qrScanStatus === 'scanning' && (
+                    <div className="p-2.5 rounded-xl bg-[#EF4444]/15 border border-[#EF4444]/30 text-[11px] text-[#F87171]">
+                      {qrScanError}
+                    </div>
+                  )}
+
+                  {/* Capture Photo / Pick Screenshot Fallback (works over plain LAN HTTP too) */}
+                  <input
+                    ref={qrFileInputRef}
+                    type="file"
+                    accept="image/*"
+                    capture="environment"
+                    onChange={handleQrFileChange}
+                    className="hidden"
+                  />
+
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <button
+                      type="button"
+                      onClick={() => qrFileInputRef.current?.click()}
+                      className="flex-1 py-2.5 px-4 rounded-xl bg-[#F4F5F7] hover:bg-white text-xs font-semibold text-[#090A0D] flex items-center justify-center gap-2 transition-colors"
+                    >
+                      <Icons.Camera className="w-4 h-4" />
+                      <span>Take / Pick QR Photo</span>
+                    </button>
+                  </div>
+
+                  {/* Quick Paste Link + Auto-Connect Toggle */}
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      handleQrDecodedText(qrManualInput);
+                    }}
+                    className="space-y-2.5 pt-1 border-t border-[#1E222D]"
+                  >
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        placeholder="Or paste ftp://10.199.17.135:2121"
+                        value={qrManualInput}
+                        onChange={(e) => setQrManualInput(e.target.value)}
+                        className="flex-1 recessed-well rounded-xl px-3 py-2 text-xs font-mono text-[#F4F5F7] focus:outline-none focus:border-[#4D8EFF]"
+                      />
+                      <button
+                        type="submit"
+                        disabled={!qrManualInput.trim()}
+                        className="px-3.5 py-2 rounded-xl bay-surface hover:border-[#4D8EFF] text-xs font-semibold text-[#E5E7EB] disabled:opacity-40 transition-colors"
+                      >
+                        Use
+                      </button>
+                    </div>
+                    <label className="flex items-center justify-between text-xs text-[#9BA3B4] cursor-pointer select-none">
+                      <span>Connect automatically after scan</span>
+                      <input
+                        type="checkbox"
+                        checked={qrScanAutoConnect}
+                        onChange={(e) => setQrScanAutoConnect(e.target.checked)}
+                        className="accent-[#4D8EFF] w-4 h-4 rounded"
+                      />
+                    </label>
+                  </form>
                 </motion.div>
               </div>
             )}

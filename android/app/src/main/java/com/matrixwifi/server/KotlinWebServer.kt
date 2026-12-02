@@ -40,6 +40,7 @@ class KotlinWebServer(
     private var serverSocket: ServerSocket? = null
     private val executor = Executors.newCachedThreadPool()
     private val sseStreams = CopyOnWriteArrayList<OutputStream>()
+    private val ftpClient = KotlinFtpClient(context)
 
     @Synchronized
     fun start() {
@@ -125,7 +126,7 @@ class KotlinWebServer(
                 val body = JSONObject(bodyStr.ifBlank { "{}" })
                 val u = body.optString("user", "")
                 val pw = body.optString("password", "")
-                if (u == ftpServer.username && pw == ftpServer.password) {
+                if (u.trim().equals(ftpServer.username.trim(), ignoreCase = true) && pw == ftpServer.password) {
                     val token = getAuthToken()
                     val jsonBytes = JSONObject().put("success", true).put("token", token).toString().toByteArray(StandardCharsets.UTF_8)
                     val hdr = (
@@ -199,6 +200,10 @@ class KotlinWebServer(
             }
 
             when {
+                pathname.startsWith("/api/client/") -> {
+                    handleClientRoute(pathname, method, rawIn, headers, params, out)
+                }
+
                 pathname == "/api/peers" && method == "GET" -> {
                     val arr = JSONArray()
                     for (peer in peersProvider()) {
@@ -816,6 +821,102 @@ class KotlinWebServer(
             }
         }
         out.flush()
+    }
+
+    private fun handleClientRoute(
+        pathname: String,
+        method: String,
+        rawIn: InputStream,
+        headers: Map<String, String>,
+        params: Map<String, String>,
+        out: OutputStream
+    ) {
+        try {
+            when {
+                pathname == "/api/client/status" && method == "GET" -> {
+                    sendJson(out, 200, ftpClient.getStatus())
+                }
+
+                pathname == "/api/client/profiles" && method == "GET" -> {
+                    sendJson(out, 200, JSONObject().put("profiles", ftpClient.loadProfiles()))
+                }
+
+                pathname == "/api/client/profiles" && method == "POST" -> {
+                    val body = JSONObject(String(readRequestBody(rawIn, headers), StandardCharsets.UTF_8).ifBlank { "{}" })
+                    val profiles = ftpClient.saveProfile(body)
+                    sendJson(out, 200, JSONObject().put("success", true).put("profiles", profiles))
+                }
+
+                pathname == "/api/client/profiles" && method == "DELETE" -> {
+                    val profiles = ftpClient.deleteProfile(params["id"] ?: "")
+                    sendJson(out, 200, JSONObject().put("success", true).put("profiles", profiles))
+                }
+
+                pathname == "/api/client/connect" && method == "POST" -> {
+                    val cfg = JSONObject(String(readRequestBody(rawIn, headers), StandardCharsets.UTF_8).ifBlank { "{}" })
+                    val status = ftpClient.connect(cfg)
+                    sendJson(out, 200, JSONObject().put("success", true).put("status", status))
+                }
+
+                pathname == "/api/client/disconnect" && method == "POST" -> {
+                    ftpClient.disconnect()
+                    sendJson(out, 200, JSONObject().put("success", true).put("status", ftpClient.getStatus()))
+                }
+
+                pathname == "/api/client/list" && method == "GET" -> {
+                    val res = ftpClient.list(params["path"])
+                    sendJson(out, 200, res)
+                }
+
+                pathname == "/api/client/mkdir" && method == "POST" -> {
+                    val body = JSONObject(String(readRequestBody(rawIn, headers), StandardCharsets.UTF_8).ifBlank { "{}" })
+                    ftpClient.mkdir(body.optString("path", ""))
+                    sendJson(out, 200, JSONObject().put("success", true))
+                }
+
+                pathname == "/api/client/rename" && method == "POST" -> {
+                    val body = JSONObject(String(readRequestBody(rawIn, headers), StandardCharsets.UTF_8).ifBlank { "{}" })
+                    ftpClient.rename(body.optString("oldPath", ""), body.optString("newPath", ""))
+                    sendJson(out, 200, JSONObject().put("success", true))
+                }
+
+                pathname == "/api/client/delete" && method == "POST" -> {
+                    val body = JSONObject(String(readRequestBody(rawIn, headers), StandardCharsets.UTF_8).ifBlank { "{}" })
+                    ftpClient.delete(body.optString("path", ""), body.optBoolean("isDirectory", false))
+                    sendJson(out, 200, JSONObject().put("success", true))
+                }
+
+                pathname == "/api/client/transfer" && method == "POST" -> {
+                    val body = JSONObject(String(readRequestBody(rawIn, headers), StandardCharsets.UTF_8).ifBlank { "{}" })
+                    val direction = body.optString("direction", "download")
+                    val targetDir = body.optString("targetDir", "")
+                    val items = body.optJSONArray("items") ?: JSONArray()
+                    val results = JSONArray()
+                    for (i in 0 until items.length()) {
+                        val itemPath = items.optString(i, "")
+                        if (itemPath.isBlank()) continue
+                        if (direction == "download") {
+                            results.put(ftpClient.downloadToLocal(itemPath, targetDir))
+                        } else {
+                            results.put(ftpClient.uploadFromLocal(itemPath, targetDir))
+                        }
+                    }
+                    sendJson(out, 200, JSONObject().put("success", true).put("count", results.length()).put("results", results))
+                }
+
+                pathname == "/api/client/preview" && method == "GET" -> {
+                    val remotePath = params["file"] ?: ""
+                    val mime = mimeForFile(remotePath.substringAfterLast('/'))
+                    ftpClient.streamRemotePreview(remotePath, out, mime)
+                }
+
+                else -> {
+                    sendJson(out, 404, JSONObject().put("error", "Unknown client route"))
+                }
+            }
+        } catch (e: Exception) {
+            sendJson(out, 400, JSONObject().put("success", false).put("error", e.message ?: "Client error"))
+        }
     }
 
     private fun parseQuery(query: String): Map<String, String> {

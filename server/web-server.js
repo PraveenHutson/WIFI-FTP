@@ -4,6 +4,7 @@ const path = require('path');
 const url = require('url');
 const os = require('os');
 const crypto = require('crypto');
+const FtpClientManager = require('./ftp-client');
 
 let QRCode = null;
 try {
@@ -19,6 +20,7 @@ class WebServer {
     this.server = null;
     this.sseClients = new Set();
     this.publicDir = path.resolve(__dirname, '..', 'public');
+    this.ftpClient = new FtpClientManager();
 
     // Subscribe to FTP events to stream via SSE
     this.setupFtpSubscriptions();
@@ -146,7 +148,7 @@ class WebServer {
       req.on('end', () => {
         try {
           const { user, password } = JSON.parse(body || '{}');
-          if (user === this.ftpServer.user && password === this.ftpServer.password) {
+          if (user && user.trim().toLowerCase() === this.ftpServer.user.trim().toLowerCase() && password === this.ftpServer.password) {
             const token = this.getAuthToken();
             res.writeHead(200, {
               'Content-Type': 'application/json',
@@ -335,6 +337,150 @@ class WebServer {
     if (pathname === '/api/peers' && req.method === 'GET') {
       res.writeHead(200, { 'Content-Type': 'application/json' });
       return res.end(JSON.stringify({ peers: [] }));
+    }
+
+    // --- FTP / FTPS CLIENT ROUTES (com.litesapp.ftpclient dual-pane bridge) ---
+    if (pathname.startsWith('/api/client/')) {
+      const readJsonBody = () => new Promise((resolve, reject) => {
+        let body = '';
+        req.on('data', chunk => body += chunk);
+        req.on('end', () => {
+          try { resolve(JSON.parse(body || '{}')); } catch (e) { reject(e); }
+        });
+        req.on('error', reject);
+      });
+
+      const sendErr = (code, err) => {
+        res.writeHead(code, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: false, error: err?.message || String(err) }));
+      };
+
+      if (pathname === '/api/client/status' && req.method === 'GET') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify(this.ftpClient.getStatus()));
+      }
+
+      if (pathname === '/api/client/profiles' && req.method === 'GET') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ profiles: this.ftpClient.loadProfiles() }));
+      }
+
+      if (pathname === '/api/client/profiles' && req.method === 'POST') {
+        readJsonBody().then(body => {
+          const profiles = this.ftpClient.saveProfile(body);
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ success: true, profiles }));
+        }).catch(err => sendErr(400, err));
+        return;
+      }
+
+      if (pathname === '/api/client/profiles' && req.method === 'DELETE') {
+        const id = parsedUrl.searchParams.get('id') || '';
+        const profiles = this.ftpClient.deleteProfile(id);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ success: true, profiles }));
+      }
+
+      if (pathname === '/api/client/connect' && req.method === 'POST') {
+        readJsonBody()
+          .then(cfg => this.ftpClient.connect(cfg))
+          .then(status => {
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ success: true, status }));
+          })
+          .catch(err => sendErr(400, err));
+        return;
+      }
+
+      if (pathname === '/api/client/disconnect' && req.method === 'POST') {
+        this.ftpClient.disconnect().then(() => {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ success: true, status: this.ftpClient.getStatus() }));
+        });
+        return;
+      }
+
+      if (pathname === '/api/client/list' && req.method === 'GET') {
+        const remotePath = parsedUrl.searchParams.get('path') || undefined;
+        this.ftpClient.list(remotePath)
+          .then(data => {
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ success: true, ...data }));
+          })
+          .catch(err => sendErr(400, err));
+        return;
+      }
+
+      if (pathname === '/api/client/mkdir' && req.method === 'POST') {
+        readJsonBody()
+          .then(b => this.ftpClient.mkdir(b.path))
+          .then(() => {
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ success: true }));
+          })
+          .catch(err => sendErr(400, err));
+        return;
+      }
+
+      if (pathname === '/api/client/rename' && req.method === 'POST') {
+        readJsonBody()
+          .then(b => this.ftpClient.rename(b.oldPath, b.newPath))
+          .then(() => {
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ success: true }));
+          })
+          .catch(err => sendErr(400, err));
+        return;
+      }
+
+      if (pathname === '/api/client/delete' && req.method === 'POST') {
+        readJsonBody()
+          .then(b => this.ftpClient.delete(b.path, Boolean(b.isDirectory)))
+          .then(() => {
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ success: true }));
+          })
+          .catch(err => sendErr(400, err));
+        return;
+      }
+
+      if (pathname === '/api/client/transfer' && req.method === 'POST') {
+        readJsonBody().then(async (b) => {
+          const direction = b.direction;
+          const items = Array.isArray(b.items) ? b.items : [];
+          const targetDir = b.targetDir;
+          if (!items.length || !targetDir) {
+            return sendErr(400, new Error('Source items and target directory are required'));
+          }
+          const results = [];
+          for (const itemPath of items) {
+            if (direction === 'download') {
+              results.push(await this.ftpClient.downloadToLocal(itemPath, targetDir));
+            } else if (direction === 'upload') {
+              results.push(await this.ftpClient.uploadFromLocal(itemPath, targetDir));
+            }
+          }
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ success: true, count: results.length, results }));
+        }).catch(err => sendErr(500, err));
+        return;
+      }
+
+      if (pathname === '/api/client/preview' && req.method === 'GET') {
+        const remotePath = parsedUrl.searchParams.get('file') || '';
+        const ext = path.extname(remotePath).toLowerCase();
+        const mimeMap = {
+          '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png',
+          '.gif': 'image/gif', '.webp': 'image/webp', '.bmp': 'image/bmp',
+          '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime',
+          '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.m4a': 'audio/mp4',
+          '.txt': 'text/plain; charset=utf-8', '.log': 'text/plain; charset=utf-8', '.json': 'text/plain; charset=utf-8',
+          '.pdf': 'application/pdf'
+        };
+        this.ftpClient.streamRemoteToHttp(remotePath, res, mimeMap[ext] || 'application/octet-stream')
+          .catch(err => sendErr(500, err));
+        return;
+      }
     }
 
     // Set FTP Root Directory

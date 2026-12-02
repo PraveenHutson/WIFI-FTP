@@ -294,7 +294,7 @@ class FtpServer extends EventEmitter {
       case 'PASS':
         if (client.authenticated) {
           send(230, 'Already logged in.');
-        } else if (client.user === this.user && arg === this.password) {
+        } else if (client.user?.trim().toLowerCase() === this.user.trim().toLowerCase() && arg === this.password) {
           client.authenticated = true;
           send(230, 'User logged in successfully.');
         } else if (this.anonymous && (client.user?.toLowerCase() === 'anonymous' || client.user?.toLowerCase() === 'guest')) {

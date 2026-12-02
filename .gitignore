@@ -1,4 +1,5 @@
 node_modules/
+data/
 shared/*.mp4
 shared/*.mkv
 shared/*.avi

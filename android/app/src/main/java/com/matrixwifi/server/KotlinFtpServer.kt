@@ -257,7 +257,7 @@ class KotlinFtpServer(
                     "PASS" -> {
                         if (session.authenticated) {
                             send(230, "Already logged in.")
-                        } else if (session.user == username && arg == password) {
+                        } else if (session.user?.trim()?.equals(username.trim(), ignoreCase = true) == true && arg == password) {
                             session.authenticated = true
                             send(230, "User logged in successfully.")
                         } else if (allowAnonymous && (session.user.equals("anonymous", true) || session.user.equals("guest", true))) {

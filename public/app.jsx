@@ -170,6 +170,22 @@ const { useState, useEffect, useRef } = React;
         <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}>
           <path strokeLinecap="round" strokeLinejoin="round" d="M15 6l-6 6 6 6" />
         </svg>
+      ),
+      Swap: ({ className = "w-4 h-4" }) => (
+        <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.6}>
+          <path strokeLinecap="round" strokeLinejoin="round" d="M7 7h13m0 0l-3.5-3.5M20 7l-3.5 3.5M17 17H4m0 0l3.5-3.5M4 17l3.5 3.5" />
+        </svg>
+      ),
+      FolderPlus: ({ className = "w-4 h-4" }) => (
+        <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.6}>
+          <path strokeLinecap="round" strokeLinejoin="round" d="M3 7.5A2.5 2.5 0 015.5 5h3.8a2 2 0 011.56.75l1.28 1.5a2 2 0 001.56.75H18.5A2.5 2.5 0 0121 10.5v6A2.5 2.5 0 0118.5 19h-13A2.5 2.5 0 013 16.5v-9z" />
+          <path strokeLinecap="round" d="M12 11v4m-2-2h4" />
+        </svg>
+      ),
+      Edit: ({ className = "w-4 h-4" }) => (
+        <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.6}>
+          <path strokeLinecap="round" strokeLinejoin="round" d="M4 20h4.5L19 9.5a2.1 2.1 0 00-3-3L5.5 17 4 20z" />
+        </svg>
       )
     };
 
@@ -209,8 +225,28 @@ const { useState, useEffect, useRef } = React;
       const uploadCancelledRef = useRef(false);
       const settingsLoadedRef = useRef(false);
       const [showPassword, setShowPassword] = useState(false);
+      const [showClientPass, setShowClientPass] = useState(false);
       const [loginForm, setLoginForm] = useState({ user: 'admin', password: '' });
       const [loginError, setLoginError] = useState('');
+      // FTP Client Dual-Pane States (com.litesapp.ftpclient reference)
+      const [clientForm, setClientForm] = useState({ name: '', protocol: 'ftp', host: '', port: 2121, user: 'anonymous', password: '' });
+      const [clientStatus, setClientStatus] = useState({ connected: false, host: null, port: null, protocol: 'ftp', user: null, currentDir: '/', transfer: null });
+      const [clientProfiles, setClientProfiles] = useState([]);
+      const [clientConnecting, setClientConnecting] = useState(false);
+      const [clientTransferBusy, setClientTransferBusy] = useState(false);
+      const [remoteFiles, setRemoteFiles] = useState([]);
+      const [remoteDir, setRemoteDir] = useState('/');
+      const [remoteParent, setRemoteParent] = useState(null);
+      const [remoteLoading, setRemoteLoading] = useState(false);
+      const [remoteSelected, setRemoteSelected] = useState([]);
+      const [showHiddenFiles, setShowHiddenFiles] = useState(false);
+      const [clientLocalFiles, setClientLocalFiles] = useState([]);
+      const [clientLocalDir, setClientLocalDir] = useState('DRIVES');
+      const [clientLocalParent, setClientLocalParent] = useState(null);
+      const [clientLocalDrivesView, setClientLocalDrivesView] = useState(true);
+      const [clientLocalLoading, setClientLocalLoading] = useState(false);
+      const [clientLocalSelected, setClientLocalSelected] = useState([]);
+      const [clientPaneView, setClientPaneView] = useState('split');
       const [settings, setSettings] = useState({
         port: 2121,
         user: 'admin',
@@ -352,7 +388,274 @@ const { useState, useEffect, useRef } = React;
         if (activeTab === 'files') {
           fetchFiles();
         }
+        if (activeTab === 'client') {
+          loadClientWorkspace();
+        }
       }, [activeTab]);
+
+      useEffect(() => {
+        if (!clientTransferBusy) return;
+        const t = setInterval(async () => {
+          try {
+            const res = await fetch('/api/client/status');
+            if (res.ok) {
+              const s = await res.json();
+              setClientStatus(s);
+            }
+          } catch (_) {}
+        }, 700);
+        return () => clearInterval(t);
+      }, [clientTransferBusy]);
+
+      const loadClientWorkspace = async () => {
+        try {
+          const [pRes, sRes] = await Promise.all([
+            fetch('/api/client/profiles'),
+            fetch('/api/client/status')
+          ]);
+          if (pRes.ok) {
+            const pd = await pRes.json();
+            if (Array.isArray(pd.profiles)) setClientProfiles(pd.profiles);
+          }
+          if (sRes.ok) {
+            const sd = await sRes.json();
+            setClientStatus(sd);
+            if (sd.connected) {
+              fetchRemoteFiles(sd.currentDir || '/');
+            }
+          }
+        } catch (_) {}
+        fetchClientLocalFiles(clientLocalDir === 'DRIVES' && shortcutsList[0]?.path ? shortcutsList[0].path : clientLocalDir);
+      };
+
+      const fetchClientLocalFiles = async (targetDir) => {
+        setClientLocalLoading(true);
+        setClientLocalSelected([]);
+        try {
+          const dir = targetDir !== undefined ? targetDir : clientLocalDir;
+          const q = dir && dir !== 'DRIVES' ? `?path=${encodeURIComponent(dir)}` : '';
+          const res = await fetch(`/api/files${q}`);
+          const data = await res.json();
+          if (data.files) {
+            setClientLocalFiles(data.files);
+            setClientLocalDir(data.currentDir);
+            setClientLocalParent(data.parentDir);
+            setClientLocalDrivesView(Boolean(data.isDrivesView));
+            if (data.drives) setDrivesList(data.drives);
+            if (data.shortcuts) setShortcutsList(data.shortcuts);
+          }
+        } catch (_) {
+        } finally {
+          setClientLocalLoading(false);
+        }
+      };
+
+      const fetchRemoteFiles = async (targetDir) => {
+        setRemoteLoading(true);
+        setRemoteSelected([]);
+        try {
+          const dir = targetDir !== undefined ? targetDir : remoteDir;
+          const res = await fetch(`/api/client/list?path=${encodeURIComponent(dir || '/')}`);
+          const data = await res.json();
+          if (res.ok && data.success) {
+            setRemoteFiles(data.files || []);
+            setRemoteDir(data.currentDir || '/');
+            setRemoteParent(data.parentDir);
+          } else {
+            showToast(data.error || 'Could not list remote folder', 'error');
+          }
+        } catch (err) {
+          showToast('Remote list failed: ' + err.message, 'error');
+        } finally {
+          setRemoteLoading(false);
+        }
+      };
+
+      const connectFtpClient = async (overrideCfg) => {
+        const cfg = overrideCfg || clientForm;
+        if (!cfg.host?.trim()) {
+          showToast('Enter remote host IP address', 'error');
+          return;
+        }
+        setClientConnecting(true);
+        try {
+          const res = await fetch('/api/client/connect', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(cfg)
+          });
+          const data = await res.json();
+          if (res.ok && data.success) {
+            setClientStatus(data.status);
+            showToast(`Connected to ${cfg.host}:${cfg.port}`, 'success');
+            fetchRemoteFiles('/');
+          } else {
+            showToast(data.error || 'Failed to connect', 'error');
+          }
+        } catch (err) {
+          showToast('Connection failed: ' + err.message, 'error');
+        } finally {
+          setClientConnecting(false);
+        }
+      };
+
+      const disconnectFtpClient = async () => {
+        try {
+          const res = await fetch('/api/client/disconnect', { method: 'POST' });
+          const data = await res.json();
+          setClientStatus(data.status || { connected: false });
+          setRemoteFiles([]);
+          setRemoteSelected([]);
+          showToast('Disconnected from remote server', 'info');
+        } catch (_) {}
+      };
+
+      const saveClientProfile = async () => {
+        if (!clientForm.host?.trim()) {
+          showToast('Enter host IP before saving profile', 'error');
+          return;
+        }
+        try {
+          const res = await fetch('/api/client/profiles', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(clientForm)
+          });
+          const data = await res.json();
+          if (data.success) {
+            setClientProfiles(data.profiles || []);
+            showToast('Server profile saved locally', 'success');
+          }
+        } catch (err) {
+          showToast('Could not save profile: ' + err.message, 'error');
+        }
+      };
+
+      const deleteClientProfile = async (id) => {
+        try {
+          const res = await fetch(`/api/client/profiles?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
+          const data = await res.json();
+          if (data.success) {
+            setClientProfiles(data.profiles || []);
+            showToast('Profile removed', 'info');
+          }
+        } catch (_) {}
+      };
+
+      const createRemoteFolder = async () => {
+        const name = prompt('New folder name on remote server:');
+        if (!name || !name.trim()) return;
+        const target = remoteDir === '/' ? `/${name.trim()}` : `${remoteDir}/${name.trim()}`;
+        try {
+          const res = await fetch('/api/client/mkdir', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ path: target })
+          });
+          const data = await res.json();
+          if (res.ok && data.success) {
+            showToast(`Created folder ${name.trim()}`, 'success');
+            fetchRemoteFiles(remoteDir);
+          } else {
+            showToast(data.error || 'Could not create folder', 'error');
+          }
+        } catch (err) {
+          showToast(err.message, 'error');
+        }
+      };
+
+      const renameRemoteItem = async (file) => {
+        const newName = prompt('Rename remote item to:', file.name);
+        if (!newName || !newName.trim() || newName.trim() === file.name) return;
+        const parent = file.path.substring(0, file.path.lastIndexOf('/')) || '/';
+        const newPath = parent === '/' ? `/${newName.trim()}` : `${parent}/${newName.trim()}`;
+        try {
+          const res = await fetch('/api/client/rename', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ oldPath: file.path, newPath })
+          });
+          const data = await res.json();
+          if (res.ok && data.success) {
+            showToast(`Renamed to ${newName.trim()}`, 'success');
+            fetchRemoteFiles(remoteDir);
+          } else {
+            showToast(data.error || 'Rename failed', 'error');
+          }
+        } catch (err) {
+          showToast(err.message, 'error');
+        }
+      };
+
+      const deleteRemoteItem = async (file) => {
+        if (!confirm(`Delete remote ${file.isDirectory ? 'folder' : 'file'} "${file.name}"?`)) return;
+        try {
+          const res = await fetch('/api/client/delete', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ path: file.path, isDirectory: Boolean(file.isDirectory) })
+          });
+          const data = await res.json();
+          if (res.ok && data.success) {
+            showToast(`Deleted ${file.name}`, 'success');
+            fetchRemoteFiles(remoteDir);
+          } else {
+            showToast(data.error || 'Delete failed', 'error');
+          }
+        } catch (err) {
+          showToast(err.message, 'error');
+        }
+      };
+
+      const transferSelectedClientFiles = async (direction) => {
+        if (direction === 'download') {
+          if (!remoteSelected.length) return;
+          if (!clientLocalDir || clientLocalDir === 'DRIVES') {
+            showToast('Open a destination folder in the Local pane first', 'error');
+            return;
+          }
+        } else {
+          if (!clientLocalSelected.length) return;
+          if (!clientStatus.connected) {
+            showToast('Connect to a remote FTP server first', 'error');
+            return;
+          }
+        }
+
+        const items = direction === 'download' ? remoteSelected : clientLocalSelected;
+        const targetDir = direction === 'download' ? clientLocalDir : remoteDir;
+        setClientTransferBusy(true);
+        try {
+          const res = await fetch('/api/client/transfer', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ direction, items, targetDir })
+          });
+          const data = await res.json();
+          if (res.ok && data.success) {
+            showToast(
+              direction === 'download'
+                ? `Saved ${data.count} file(s) to local folder`
+                : `Uploaded ${data.count} file(s) to remote server`,
+              'success'
+            );
+            if (direction === 'download') {
+              setRemoteSelected([]);
+              fetchClientLocalFiles(clientLocalDir);
+            } else {
+              setClientLocalSelected([]);
+              fetchRemoteFiles(remoteDir);
+            }
+          } else {
+            showToast(data.error || 'Transfer failed', 'error');
+          }
+        } catch (err) {
+          showToast('Transfer error: ' + err.message, 'error');
+        } finally {
+          setClientTransferBusy(false);
+          setClientStatus(prev => ({ ...prev, transfer: null }));
+        }
+      };
 
       const toggleServer = async () => {
         if (!status) return;
@@ -723,6 +1026,7 @@ const { useState, useEffect, useRef } = React;
       const navItems = [
         { id: 'hub', label: 'Server Hub', icon: Icons.Transceiver },
         { id: 'files', label: 'Files & Drives', icon: Icons.Folder },
+        { id: 'client', label: 'FTP Client', icon: Icons.Swap },
         { id: 'logs', label: 'Activity Logs', icon: Icons.Terminal },
         { id: 'settings', label: 'Configuration', icon: Icons.Settings },
         { id: 'mobile', label: 'Architecture', icon: Icons.Layers },
@@ -890,24 +1194,24 @@ const { useState, useEffect, useRef } = React;
                       {/* Two Tactile Endpoint Wells */}
                       <div className="space-y-2.5">
                         {/* FTP Address */}
-                        <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 pl-4 rounded-2xl recessed-well">
-                          <div className="flex items-center gap-3 min-w-0 flex-1">
-                            <span className="text-xs font-medium text-[#7F8799] w-20 whitespace-nowrap flex-shrink-0">FTP host</span>
-                            <span className="font-mono text-xs sm:text-sm text-[#F4F5F7] select-all truncate">
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 p-3 sm:p-2.5 sm:pl-4 rounded-2xl recessed-well">
+                          <div className="flex items-start sm:items-center gap-3 min-w-0 w-full sm:w-auto sm:flex-1">
+                            <span className="text-xs font-medium text-[#7F8799] w-20 whitespace-nowrap flex-shrink-0 pt-0.5 sm:pt-0">FTP host</span>
+                            <span className="font-mono text-xs sm:text-sm text-[#F4F5F7] select-all break-all sm:truncate">
                               {primaryUrl}
                             </span>
                           </div>
-                          <div className="flex items-center gap-1.5">
+                          <div className="flex items-center gap-1.5 w-full sm:w-auto flex-shrink-0">
                             <button
                               onClick={() => copyText(primaryUrl, 'ftp')}
-                              className="px-3 py-1.5 rounded-xl bay-surface hover:border-[#3A4154] text-xs font-medium text-[#E5E7EB] flex items-center gap-1.5 transition-colors"
+                              className="flex-1 sm:flex-none justify-center px-3 py-1.5 rounded-xl bay-surface hover:border-[#3A4154] text-xs font-medium text-[#E5E7EB] flex items-center gap-1.5 transition-colors whitespace-nowrap"
                             >
                               {copiedKey === 'ftp' ? <Icons.Check className="w-3.5 h-3.5 text-[#28D17C]" /> : <Icons.Copy className="w-3.5 h-3.5 text-[#8E95A5]" />}
                               <span>{copiedKey === 'ftp' ? 'Copied' : 'Copy'}</span>
                             </button>
                             <button
                               onClick={() => { setQrType('ftp'); setQrModalOpen(true); }}
-                              className="px-3 py-1.5 rounded-xl bay-surface hover:border-[#3A4154] text-xs font-medium text-[#E5E7EB] flex items-center gap-1.5 transition-colors"
+                              className="flex-1 sm:flex-none justify-center px-3 py-1.5 rounded-xl bay-surface hover:border-[#3A4154] text-xs font-medium text-[#E5E7EB] flex items-center gap-1.5 transition-colors whitespace-nowrap"
                             >
                               <Icons.QrCode className="w-3.5 h-3.5 text-[#4D8EFF]" />
                               <span>QR</span>
@@ -916,29 +1220,29 @@ const { useState, useEffect, useRef } = React;
                         </div>
 
                         {/* Phone Browser Address */}
-                        <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 pl-4 rounded-2xl recessed-well">
-                          <div className="flex items-center gap-3 min-w-0 flex-1">
-                            <span className="text-xs font-medium text-[#7F8799] w-20 whitespace-nowrap flex-shrink-0">Phone web</span>
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 p-3 sm:p-2.5 sm:pl-4 rounded-2xl recessed-well">
+                          <div className="flex items-start sm:items-center gap-3 min-w-0 w-full sm:w-auto sm:flex-1">
+                            <span className="text-xs font-medium text-[#7F8799] w-20 whitespace-nowrap flex-shrink-0 pt-0.5 sm:pt-0">Phone web</span>
                             <a
                               href={webUrl}
                               target="_blank"
                               rel="noreferrer"
-                              className="font-mono text-xs sm:text-sm text-[#6DA2FF] hover:text-[#93BCFF] truncate transition-colors"
+                              className="font-mono text-xs sm:text-sm text-[#6DA2FF] hover:text-[#93BCFF] break-all sm:truncate transition-colors"
                             >
                               {webUrl}
                             </a>
                           </div>
-                          <div className="flex items-center gap-1.5">
+                          <div className="flex items-center gap-1.5 w-full sm:w-auto flex-shrink-0">
                             <button
                               onClick={() => copyText(webUrl, 'web')}
-                              className="px-3 py-1.5 rounded-xl bay-surface hover:border-[#3A4154] text-xs font-medium text-[#E5E7EB] flex items-center gap-1.5 transition-colors"
+                              className="flex-1 sm:flex-none justify-center px-3 py-1.5 rounded-xl bay-surface hover:border-[#3A4154] text-xs font-medium text-[#E5E7EB] flex items-center gap-1.5 transition-colors whitespace-nowrap"
                             >
                               {copiedKey === 'web' ? <Icons.Check className="w-3.5 h-3.5 text-[#28D17C]" /> : <Icons.Copy className="w-3.5 h-3.5 text-[#8E95A5]" />}
                               <span>{copiedKey === 'web' ? 'Copied' : 'Copy'}</span>
                             </button>
                             <button
                               onClick={() => { setQrType('web'); setQrModalOpen(true); }}
-                              className="px-3 py-1.5 rounded-xl bg-[#F4F5F7] hover:bg-white text-xs font-semibold text-[#090A0D] flex items-center gap-1.5 transition-colors"
+                              className="flex-1 sm:flex-none justify-center px-3 py-1.5 rounded-xl bg-[#F4F5F7] hover:bg-white text-xs font-semibold text-[#090A0D] flex items-center gap-1.5 transition-colors whitespace-nowrap"
                             >
                               <Icons.QrCode className="w-3.5 h-3.5" />
                               <span>Scan Phone</span>
@@ -1822,6 +2126,523 @@ const { useState, useEffect, useRef } = React;
               </div>
             )}
 
+            {/* TAB 2.5: DUAL-PANE FTP CLIENT (com.litesapp.ftpclient reference) */}
+            {activeTab === 'client' && (
+              <div className="space-y-5">
+                {/* Connection Bar & Saved Profiles */}
+                <section className="p-5 sm:p-6 rounded-3xl panel-surface space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <div className="flex items-center gap-2.5">
+                        <h2 className="text-base sm:text-lg font-bold text-[#F4F5F7]">Remote FTP &amp; FTPS Client</h2>
+                        <span className={`text-[11px] px-2.5 py-0.5 rounded-full font-medium bay-surface flex items-center gap-1.5 ${
+                          clientStatus.connected ? 'text-[#34DF8A]' : 'text-[#8E95A5]'
+                        }`}>
+                          <span className={`w-1.5 h-1.5 rounded-full ${clientStatus.connected ? 'bg-[#28D17C]' : 'bg-[#6B7280]'}`} />
+                          <span>{clientStatus.connected ? `Connected to ${clientStatus.host}:${clientStatus.port}` : 'Disconnected'}</span>
+                        </span>
+                      </div>
+                      <p className="text-xs text-[#7F8799] mt-0.5">
+                        Connect outward to another phone, laptop, NAS, or FTPS server with dual-pane transfers.
+                      </p>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const cfg = { ...clientForm, name: 'This Device (Test)', host: '127.0.0.1', port: status?.port || 2121, protocol: 'ftp', user: 'anonymous', password: '' };
+                          setClientForm(cfg);
+                          connectFtpClient(cfg);
+                        }}
+                        className="px-3 py-1.5 rounded-xl bay-surface hover:border-[#4D8EFF]/60 text-xs font-medium text-[#CBD2DF] hover:text-white transition-colors"
+                      >
+                        Quick connect localhost
+                      </button>
+                      {clientStatus.connected && (
+                        <button
+                          type="button"
+                          onClick={disconnectFtpClient}
+                          className="px-3 py-1.5 rounded-xl bg-[#EF4444]/15 border border-[#EF4444]/30 text-xs font-semibold text-[#F87171] hover:bg-[#EF4444]/25 transition-colors"
+                        >
+                          Disconnect
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Nearby Auto-Discovered Phones + Saved Profiles */}
+                  {(peers.length > 0 || clientProfiles.length > 0) && (
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      {peers.map((peer, idx) => (
+                        <button
+                          key={`peer-${idx}`}
+                          onClick={() => {
+                            const cfg = { name: peer.name, protocol: 'ftp', host: peer.host, port: peer.port, user: 'anonymous', password: '' };
+                            setClientForm(cfg);
+                            connectFtpClient(cfg);
+                          }}
+                          className="px-3 py-1.5 rounded-xl bg-[#4D8EFF]/15 border border-[#4D8EFF]/40 text-xs font-medium text-[#6DA2FF] hover:text-white flex items-center gap-1.5 transition-colors"
+                        >
+                          <Icons.Phone className="w-3.5 h-3.5" />
+                          <span>{peer.name} ({peer.host})</span>
+                        </button>
+                      ))}
+                      {clientProfiles.map((prof) => (
+                        <div key={prof.id} className="inline-flex items-center rounded-xl bay-surface overflow-hidden">
+                          <button
+                            onClick={() => {
+                              setClientForm(prof);
+                              connectFtpClient(prof);
+                            }}
+                            className="px-3 py-1.5 text-xs font-medium text-[#E5E7EB] hover:text-[#6DA2FF] flex items-center gap-1.5 transition-colors"
+                          >
+                            <span className="font-mono text-[10px] uppercase px-1.5 py-0.5 rounded bg-[#0B0C10] text-[#6DA2FF]">
+                              {prof.protocol}
+                            </span>
+                            <span>{prof.name || prof.host}</span>
+                          </button>
+                          <button
+                            onClick={() => deleteClientProfile(prof.id)}
+                            className="px-2 py-1.5 text-[#6B7280] hover:text-[#F87171] border-l border-[#262B38]"
+                            title="Delete saved profile"
+                          >
+                            <Icons.Close className="w-3 h-3" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Connection Inputs */}
+                  <div className="grid grid-cols-2 sm:grid-cols-6 lg:grid-cols-12 gap-2.5 items-end">
+                    <div className="col-span-1 sm:col-span-2 lg:col-span-2">
+                      <label className="block text-[11px] font-medium text-[#8E95A5] mb-1">Protocol</label>
+                      <select
+                        value={clientForm.protocol}
+                        onChange={(e) => setClientForm({ ...clientForm, protocol: e.target.value })}
+                        className="w-full recessed-well rounded-xl px-3 py-2 text-xs text-[#F4F5F7] focus:outline-none focus:border-[#4D8EFF]"
+                      >
+                        <option value="ftp" className="bg-[#12141A]">FTP (Standard)</option>
+                        <option value="ftps" className="bg-[#12141A]">FTPS (TLS)</option>
+                      </select>
+                    </div>
+                    <div className="col-span-1 sm:col-span-2 lg:col-span-3">
+                      <label className="block text-[11px] font-medium text-[#8E95A5] mb-1">Host IP</label>
+                      <input
+                        type="text"
+                        placeholder="192.168.43.1"
+                        value={clientForm.host}
+                        onChange={(e) => setClientForm({ ...clientForm, host: e.target.value })}
+                        className="w-full recessed-well rounded-xl px-3 py-2 text-xs font-mono text-[#F4F5F7] focus:outline-none focus:border-[#4D8EFF]"
+                      />
+                    </div>
+                    <div className="col-span-1 sm:col-span-2 lg:col-span-1">
+                      <label className="block text-[11px] font-medium text-[#8E95A5] mb-1">Port</label>
+                      <input
+                        type="number"
+                        value={clientForm.port}
+                        onChange={(e) => setClientForm({ ...clientForm, port: e.target.value })}
+                        className="w-full recessed-well rounded-xl px-3 py-2 text-xs font-mono text-[#F4F5F7] focus:outline-none focus:border-[#4D8EFF]"
+                      />
+                    </div>
+                    <div className="col-span-1 sm:col-span-2 lg:col-span-2">
+                      <label className="block text-[11px] font-medium text-[#8E95A5] mb-1">Username</label>
+                      <input
+                        type="text"
+                        autoCapitalize="none"
+                        autoCorrect="off"
+                        spellCheck={false}
+                        value={clientForm.user}
+                        onChange={(e) => setClientForm({ ...clientForm, user: e.target.value })}
+                        className="w-full recessed-well rounded-xl px-3 py-2 text-xs text-[#F4F5F7] focus:outline-none focus:border-[#4D8EFF]"
+                      />
+                    </div>
+                    <div className="col-span-2 sm:col-span-2 lg:col-span-2">
+                      <label className="block text-[11px] font-medium text-[#8E95A5] mb-1">Password</label>
+                      <div className="relative">
+                        <input
+                          type={showClientPass ? 'text' : 'password'}
+                          placeholder="Optional for anonymous"
+                          autoComplete="off"
+                          value={clientForm.password}
+                          onChange={(e) => setClientForm({ ...clientForm, password: e.target.value })}
+                          className="w-full recessed-well rounded-xl pl-3 pr-8 py-2 text-xs text-[#F4F5F7] focus:outline-none focus:border-[#4D8EFF]"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowClientPass(p => !p)}
+                          className="absolute right-2 top-1/2 -translate-y-1/2 text-[#7F8799] hover:text-[#F4F5F7]"
+                          title={showClientPass ? 'Hide password' : 'Show password'}
+                        >
+                          <Icons.Eye className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                    <div className="col-span-2 sm:col-span-2 lg:col-span-2 flex gap-2">
+                      <motion.button
+                        whileTap={{ scale: 0.97 }}
+                        type="button"
+                        disabled={clientConnecting}
+                        onClick={() => connectFtpClient()}
+                        className="flex-1 py-2 px-3 rounded-xl bg-[#F4F5F7] hover:bg-white text-xs font-semibold text-[#090A0D] transition-colors disabled:opacity-50"
+                      >
+                        {clientConnecting ? 'Connecting...' : 'Connect'}
+                      </motion.button>
+                      <button
+                        type="button"
+                        onClick={saveClientProfile}
+                        className="px-3 py-2 rounded-xl bay-surface hover:border-[#4D8EFF]/60 text-xs font-medium text-[#CBD2DF] hover:text-white transition-colors"
+                        title="Save server profile locally"
+                      >
+                        Save
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Live Dual-Pane Transfer Progress Bar */}
+                  <AnimatePresence>
+                    {(clientTransferBusy || clientStatus.transfer) && (
+                      <motion.div
+                        initial={{ opacity: 0, y: -6 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, y: -6 }}
+                        className="p-3.5 rounded-2xl recessed-well border-[#4D8EFF]/40 space-y-2"
+                      >
+                        <div className="flex items-center justify-between text-xs">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="px-2 py-0.5 rounded bg-[#4D8EFF]/15 text-[#6DA2FF] font-medium">
+                              {clientStatus.transfer?.direction === 'upload' ? 'Uploading' : 'Downloading'}
+                            </span>
+                            <span className="font-semibold text-[#F4F5F7] truncate">
+                              {clientStatus.transfer?.fileName || 'Preparing transfer...'}
+                            </span>
+                          </div>
+                          <span className="font-mono text-[#6DA2FF] tabular-nums flex-shrink-0">
+                            {clientStatus.transfer ? `${formatBytes(clientStatus.transfer.speedBps)}/s` : 'Working'}
+                          </span>
+                        </div>
+                        <div className="w-full h-2 bg-[#12141A] rounded-full overflow-hidden">
+                          <div
+                            className="h-full bg-[#4D8EFF] rounded-full transition-all duration-150 relative overflow-hidden"
+                            style={{
+                              width: `${clientStatus.transfer?.total > 0
+                                ? Math.max(4, Math.min(100, Math.round((clientStatus.transfer.loaded / clientStatus.transfer.total) * 100)))
+                                : 35}%`
+                            }}
+                          >
+                            <div className="absolute inset-0 bg-[linear-gradient(90deg,transparent,rgba(255,255,255,0.4),transparent)] shimmer-bar" />
+                          </div>
+                        </div>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+                </section>
+
+                {/* Mobile Pane Switcher */}
+                <div className="flex items-center justify-between gap-2 lg:hidden">
+                  <span className="text-xs text-[#7F8799]">Workspace view</span>
+                  <div className="flex recessed-well p-1 rounded-xl text-xs">
+                    {[
+                      { id: 'remote', label: 'Remote' },
+                      { id: 'local', label: 'Local' },
+                      { id: 'split', label: 'Both' }
+                    ].map(m => (
+                      <button
+                        key={m.id}
+                        onClick={() => setClientPaneView(m.id)}
+                        className={`px-3 py-1 rounded-lg font-medium transition-colors ${
+                          clientPaneView === m.id ? 'bay-surface text-[#F4F5F7]' : 'text-[#7F8799]'
+                        }`}
+                      >
+                        {m.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Dual-Pane Explorer: Local Device <-> Remote FTP Server */}
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                  {/* LEFT PANE: LOCAL DEVICE */}
+                  {(clientPaneView === 'split' || clientPaneView === 'local') && (
+                    <section className="rounded-2xl panel-surface overflow-hidden flex flex-col">
+                      <div className="p-4 border-b border-[#1E222D] flex flex-wrap items-center justify-between gap-2 bg-[#101218]">
+                        <div className="min-w-0">
+                          <div className="text-xs font-semibold text-[#F4F5F7] flex items-center gap-2">
+                            <Icons.Laptop className="w-3.5 h-3.5 text-[#28D17C]" />
+                            <span>Local device</span>
+                          </div>
+                          <div className="text-[11px] font-mono text-[#7F8799] truncate max-w-xs mt-0.5">
+                            {clientLocalDir}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            onClick={() => fetchClientLocalFiles('DRIVES')}
+                            className="px-2.5 py-1 rounded-lg bay-surface text-[11px] text-[#CBD2DF] hover:text-white"
+                          >
+                            Drives
+                          </button>
+                          <button
+                            onClick={() => fetchClientLocalFiles(clientLocalDir)}
+                            className="p-1.5 rounded-lg bay-surface text-[#9BA3B4] hover:text-white"
+                            title="Refresh local pane"
+                          >
+                            <Icons.Refresh className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Local Batch Upload Action Bar */}
+                      {clientLocalSelected.length > 0 && (
+                        <div className="px-4 py-2 bg-[#4D8EFF]/10 border-b border-[#1E222D] flex items-center justify-between gap-2">
+                          <span className="text-xs font-medium text-[#F4F5F7]">{clientLocalSelected.length} selected</span>
+                          <div className="flex items-center gap-2">
+                            <button
+                              disabled={clientTransferBusy || !clientStatus.connected}
+                              onClick={() => transferSelectedClientFiles('upload')}
+                              className="px-3 py-1 rounded-lg bg-[#4D8EFF] hover:bg-[#629BFF] disabled:opacity-50 text-xs font-semibold text-white flex items-center gap-1.5"
+                            >
+                              <Icons.Upload className="w-3.5 h-3.5" />
+                              <span>Upload to remote</span>
+                            </button>
+                            <button
+                              onClick={() => setClientLocalSelected([])}
+                              className="text-xs text-[#9BA3B4] hover:text-white px-2"
+                            >
+                              Clear
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
+                      {clientLocalParent && (
+                        <button
+                          onClick={() => fetchClientLocalFiles(clientLocalParent)}
+                          className="px-4 py-2.5 flex items-center gap-2 text-xs font-mono text-[#6DA2FF] hover:bg-[#171A22] border-b border-[#1E222D] text-left"
+                        >
+                          <Icons.ArrowUp className="w-3.5 h-3.5" />
+                          <span>.. Parent folder</span>
+                        </button>
+                      )}
+
+                      <div className="divide-y divide-[#1A1D26] max-h-[26rem] overflow-y-auto custom-scrollbar flex-1">
+                        {clientLocalLoading ? (
+                          <div className="p-10 text-center text-xs text-[#7F8799]">Loading local files...</div>
+                        ) : clientLocalFiles.length === 0 ? (
+                          <div className="p-10 text-center text-xs text-[#7F8799]">Empty folder</div>
+                        ) : (
+                          clientLocalFiles.map((file, idx) => {
+                            const selected = !file.isDirectory && clientLocalSelected.includes(file.path);
+                            return (
+                              <div
+                                key={idx}
+                                onClick={() => {
+                                  if (file.isDirectory) {
+                                    fetchClientLocalFiles(file.path);
+                                  } else {
+                                    setClientLocalSelected(prev =>
+                                      prev.includes(file.path) ? prev.filter(p => p !== file.path) : [...prev, file.path]
+                                    );
+                                  }
+                                }}
+                                className={`px-4 py-2.5 flex items-center justify-between gap-3 cursor-pointer transition-colors ${
+                                  selected ? 'bg-[#4D8EFF]/10' : 'hover:bg-[#171A22]'
+                                }`}
+                              >
+                                <div className="flex items-center gap-2.5 min-w-0">
+                                  {!file.isDirectory && !file.isDrive ? (
+                                    <span className={`w-4 h-4 rounded border flex items-center justify-center flex-shrink-0 ${
+                                      selected ? 'bg-[#4D8EFF] border-[#4D8EFF] text-white' : 'border-[#384052] bg-[#0B0C10]'
+                                    }`}>
+                                      {selected && <Icons.Check className="w-3 h-3" />}
+                                    </span>
+                                  ) : (
+                                    <span className="w-4 flex-shrink-0" />
+                                  )}
+                                  <span className="text-[#6DA2FF] flex-shrink-0">
+                                    {file.isDrive ? <Icons.Drive className="w-4 h-4" /> : file.isDirectory ? <Icons.Folder className="w-4 h-4" /> : <Icons.File className="w-4 h-4 text-[#8E95A5]" />}
+                                  </span>
+                                  <span className="text-xs sm:text-sm text-[#E5E7EB] truncate">{file.name}</span>
+                                </div>
+                                <span className="text-[11px] font-mono text-[#6B7280] tabular-nums flex-shrink-0">
+                                  {file.isDirectory ? 'Folder' : formatBytes(file.size)}
+                                </span>
+                              </div>
+                            );
+                          })
+                        )}
+                      </div>
+                    </section>
+                  )}
+
+                  {/* RIGHT PANE: REMOTE FTP SERVER */}
+                  {(clientPaneView === 'split' || clientPaneView === 'remote') && (
+                    <section className="rounded-2xl panel-surface overflow-hidden flex flex-col">
+                      <div className="p-4 border-b border-[#1E222D] flex flex-wrap items-center justify-between gap-2 bg-[#101218]">
+                        <div className="min-w-0">
+                          <div className="text-xs font-semibold text-[#F4F5F7] flex items-center gap-2">
+                            <Icons.Transceiver className="w-3.5 h-3.5 text-[#4D8EFF]" />
+                            <span>{clientStatus.connected ? `Remote (${clientStatus.host})` : 'Remote FTP server'}</span>
+                          </div>
+                          <div className="text-[11px] font-mono text-[#6DA2FF] truncate max-w-xs mt-0.5">
+                            {clientStatus.connected ? remoteDir : 'Not connected'}
+                          </div>
+                        </div>
+
+                        {clientStatus.connected && (
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              onClick={() => setShowHiddenFiles(v => !v)}
+                              className={`px-2 py-1 rounded-lg text-[11px] transition-colors ${
+                                showHiddenFiles ? 'bg-[#4D8EFF]/20 text-[#6DA2FF] border border-[#4D8EFF]/40' : 'bay-surface text-[#8E95A5] hover:text-white'
+                              }`}
+                              title="Toggle hidden dotfiles"
+                            >
+                              .hidden
+                            </button>
+                            <button
+                              onClick={createRemoteFolder}
+                              className="p-1.5 rounded-lg bay-surface text-[#9BA3B4] hover:text-white"
+                              title="Create folder on remote server"
+                            >
+                              <Icons.FolderPlus className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              onClick={() => fetchRemoteFiles(remoteDir)}
+                              className="p-1.5 rounded-lg bay-surface text-[#9BA3B4] hover:text-white"
+                              title="Refresh remote pane"
+                            >
+                              <Icons.Refresh className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Remote Batch Download Action Bar */}
+                      {remoteSelected.length > 0 && (
+                        <div className="px-4 py-2 bg-[#28D17C]/10 border-b border-[#1E222D] flex items-center justify-between gap-2">
+                          <span className="text-xs font-medium text-[#F4F5F7]">{remoteSelected.length} selected</span>
+                          <div className="flex items-center gap-2">
+                            <button
+                              disabled={clientTransferBusy}
+                              onClick={() => transferSelectedClientFiles('download')}
+                              className="px-3 py-1 rounded-lg bg-[#28D17C] hover:bg-[#34DF8A] disabled:opacity-50 text-xs font-semibold text-[#090A0D] flex items-center gap-1.5"
+                            >
+                              <Icons.Download className="w-3.5 h-3.5" />
+                              <span>Save to local</span>
+                            </button>
+                            <button
+                              onClick={() => setRemoteSelected([])}
+                              className="text-xs text-[#9BA3B4] hover:text-white px-2"
+                            >
+                              Clear
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
+                      {clientStatus.connected && remoteParent !== null && (
+                        <button
+                          onClick={() => fetchRemoteFiles(remoteParent || '/')}
+                          className="px-4 py-2.5 flex items-center gap-2 text-xs font-mono text-[#6DA2FF] hover:bg-[#171A22] border-b border-[#1E222D] text-left"
+                        >
+                          <Icons.ArrowUp className="w-3.5 h-3.5" />
+                          <span>.. Parent folder</span>
+                        </button>
+                      )}
+
+                      <div className="divide-y divide-[#1A1D26] max-h-[26rem] overflow-y-auto custom-scrollbar flex-1">
+                        {!clientStatus.connected ? (
+                          <div className="p-10 text-center space-y-2">
+                            <p className="text-xs font-medium text-[#CBD2DF]">Enter host IP above and tap Connect</p>
+                            <p className="text-[11px] text-[#7F8799]">
+                              Supports standard FTP, FTPS (TLS), Android WiFi FTP servers, routers, and PCs.
+                            </p>
+                          </div>
+                        ) : remoteLoading ? (
+                          <div className="p-10 text-center text-xs text-[#7F8799]">Listing remote directory...</div>
+                        ) : remoteFiles.filter(f => showHiddenFiles || !f.name.startsWith('.')).length === 0 ? (
+                          <div className="p-10 text-center text-xs text-[#7F8799]">Remote directory is empty</div>
+                        ) : (
+                          remoteFiles
+                            .filter(f => showHiddenFiles || !f.name.startsWith('.'))
+                            .map((file, idx) => {
+                              const selected = !file.isDirectory && remoteSelected.includes(file.path);
+                              const kind = !file.isDirectory ? getMediaKind(file.name) : 'other';
+                              return (
+                                <div
+                                  key={idx}
+                                  onClick={() => {
+                                    if (file.isDirectory) {
+                                      fetchRemoteFiles(file.path);
+                                    } else {
+                                      setRemoteSelected(prev =>
+                                        prev.includes(file.path) ? prev.filter(p => p !== file.path) : [...prev, file.path]
+                                      );
+                                    }
+                                  }}
+                                  className={`px-4 py-2.5 flex items-center justify-between gap-2 cursor-pointer transition-colors ${
+                                    selected ? 'bg-[#28D17C]/10' : 'hover:bg-[#171A22]'
+                                  }`}
+                                >
+                                  <div className="flex items-center gap-2.5 min-w-0">
+                                    {!file.isDirectory ? (
+                                      <span className={`w-4 h-4 rounded border flex items-center justify-center flex-shrink-0 ${
+                                        selected ? 'bg-[#28D17C] border-[#28D17C] text-[#090A0D]' : 'border-[#384052] bg-[#0B0C10]'
+                                      }`}>
+                                        {selected && <Icons.Check className="w-3 h-3" />}
+                                      </span>
+                                    ) : (
+                                      <span className="w-4 flex-shrink-0" />
+                                    )}
+                                    <span className="text-[#6DA2FF] flex-shrink-0">
+                                      {file.isDirectory ? <Icons.Folder className="w-4 h-4" /> : <Icons.File className="w-4 h-4 text-[#8E95A5]" />}
+                                    </span>
+                                    <div className="min-w-0">
+                                      <div className="text-xs sm:text-sm text-[#E5E7EB] truncate">{file.name}</div>
+                                      <div className="text-[11px] font-mono text-[#6B7280] tabular-nums">
+                                        {file.isDirectory ? file.permissions : `${formatBytes(file.size)} · ${file.dateStr}`}
+                                      </div>
+                                    </div>
+                                  </div>
+
+                                  <div className="flex items-center gap-1 flex-shrink-0" onClick={e => e.stopPropagation()}>
+                                    {!file.isDirectory && kind !== 'other' && (
+                                      <button
+                                        onClick={() => setPreviewFile({ ...file, kind, isRemote: true })}
+                                        className="p-1.5 rounded-lg bay-surface text-[#CBD2DF] hover:text-[#6DA2FF]"
+                                        title="Preview remote media"
+                                      >
+                                        <Icons.Eye className="w-3.5 h-3.5" />
+                                      </button>
+                                    )}
+                                    <button
+                                      onClick={() => renameRemoteItem(file)}
+                                      className="p-1.5 rounded-lg bay-surface text-[#8E95A5] hover:text-white"
+                                      title="Rename"
+                                    >
+                                      <Icons.Edit className="w-3.5 h-3.5" />
+                                    </button>
+                                    <button
+                                      onClick={() => deleteRemoteItem(file)}
+                                      className="p-1.5 rounded-lg bay-surface text-[#8E95A5] hover:text-[#F87171]"
+                                      title="Delete"
+                                    >
+                                      <Icons.Trash className="w-3.5 h-3.5" />
+                                    </button>
+                                  </div>
+                                </div>
+                              );
+                            })
+                        )}
+                      </div>
+                    </section>
+                  )}
+                </div>
+              </div>
+            )}
+
             {/* TAB 3: LIVE ACTIVITY LOGS */}
             {activeTab === 'logs' && (
               <div className="space-y-4">
@@ -2109,19 +2930,38 @@ const { useState, useEffect, useRef } = React;
                     <div className="text-xs font-mono text-[#7F8799] tabular-nums">{formatBytes(previewFile.size)}</div>
                   </div>
                   <div className="flex items-center gap-2 flex-shrink-0">
-                    <button
-                      onClick={() => toggleFileSelection(previewFile.path)}
-                      className={`px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors ${
-                        selectedFiles.includes(previewFile.path)
-                          ? 'bg-[#4D8EFF] text-white'
-                          : 'bay-surface text-[#E5E7EB] hover:border-[#4D8EFF]'
-                      }`}
-                    >
-                      <Icons.Check className="w-3.5 h-3.5" />
-                      <span>{selectedFiles.includes(previewFile.path) ? 'Selected' : 'Select'}</span>
-                    </button>
+                    {previewFile.isRemote ? (
+                      <button
+                        onClick={() => setRemoteSelected(prev =>
+                          prev.includes(previewFile.path) ? prev.filter(p => p !== previewFile.path) : [...prev, previewFile.path]
+                        )}
+                        className={`px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors ${
+                          remoteSelected.includes(previewFile.path)
+                            ? 'bg-[#28D17C] text-[#090A0D]'
+                            : 'bay-surface text-[#E5E7EB] hover:border-[#28D17C]'
+                        }`}
+                      >
+                        <Icons.Check className="w-3.5 h-3.5" />
+                        <span>{remoteSelected.includes(previewFile.path) ? 'Selected' : 'Select'}</span>
+                      </button>
+                    ) : (
+                      <button
+                        onClick={() => toggleFileSelection(previewFile.path)}
+                        className={`px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors ${
+                          selectedFiles.includes(previewFile.path)
+                            ? 'bg-[#4D8EFF] text-white'
+                            : 'bay-surface text-[#E5E7EB] hover:border-[#4D8EFF]'
+                        }`}
+                      >
+                        <Icons.Check className="w-3.5 h-3.5" />
+                        <span>{selectedFiles.includes(previewFile.path) ? 'Selected' : 'Select'}</span>
+                      </button>
+                    )}
                     <a
-                      href={`/api/download?file=${encodeURIComponent(previewFile.path)}`}
+                      href={previewFile.isRemote
+                        ? `/api/client/preview?file=${encodeURIComponent(previewFile.path)}`
+                        : `/api/download?file=${encodeURIComponent(previewFile.path)}`}
+                      download={previewFile.name}
                       className="px-3 py-1.5 rounded-xl bg-[#F4F5F7] hover:bg-white text-xs font-semibold text-[#090A0D] flex items-center gap-1.5 transition-colors"
                     >
                       <Icons.Download className="w-3.5 h-3.5" />
@@ -2142,7 +2982,7 @@ const { useState, useEffect, useRef } = React;
                   onClick={e => e.stopPropagation()}
                   className="flex-1 relative flex items-center justify-center p-4 sm:p-8 overflow-hidden"
                 >
-                  {previewableFiles.length > 1 && (
+                  {!previewFile.isRemote && previewableFiles.length > 1 && (
                     <button
                       onClick={() => stepPreview(-1)}
                       className="absolute left-3 sm:left-6 z-10 w-10 h-10 rounded-full bay-surface hover:border-[#4D8EFF] text-white flex items-center justify-center shadow-xl"
@@ -2154,7 +2994,9 @@ const { useState, useEffect, useRef } = React;
 
                   {previewFile.kind === 'image' && (
                     <img
-                      src={`/api/preview?file=${encodeURIComponent(previewFile.path)}`}
+                      src={previewFile.isRemote
+                        ? `/api/client/preview?file=${encodeURIComponent(previewFile.path)}`
+                        : `/api/preview?file=${encodeURIComponent(previewFile.path)}`}
                       alt={previewFile.name}
                       className="max-h-full max-w-full object-contain rounded-xl shadow-2xl"
                     />
@@ -2162,7 +3004,9 @@ const { useState, useEffect, useRef } = React;
                   {previewFile.kind === 'video' && (
                     <video
                       key={previewFile.path}
-                      src={`/api/preview?file=${encodeURIComponent(previewFile.path)}`}
+                      src={previewFile.isRemote
+                        ? `/api/client/preview?file=${encodeURIComponent(previewFile.path)}`
+                        : `/api/preview?file=${encodeURIComponent(previewFile.path)}`}
                       controls
                       autoPlay
                       playsInline
@@ -2175,11 +3019,19 @@ const { useState, useEffect, useRef } = React;
                         <Icons.Play className="w-6 h-6" />
                       </div>
                       <div className="text-sm font-semibold text-white text-center break-all">{previewFile.name}</div>
-                      <audio key={previewFile.path} src={`/api/preview?file=${encodeURIComponent(previewFile.path)}`} controls autoPlay className="w-full" />
+                      <audio
+                        key={previewFile.path}
+                        src={previewFile.isRemote
+                          ? `/api/client/preview?file=${encodeURIComponent(previewFile.path)}`
+                          : `/api/preview?file=${encodeURIComponent(previewFile.path)}`}
+                        controls
+                        autoPlay
+                        className="w-full"
+                      />
                     </div>
                   )}
 
-                  {previewableFiles.length > 1 && (
+                  {!previewFile.isRemote && previewableFiles.length > 1 && (
                     <button
                       onClick={() => stepPreview(1)}
                       className="absolute right-3 sm:right-6 z-10 w-10 h-10 rounded-full bay-surface hover:border-[#4D8EFF] text-white flex items-center justify-center shadow-xl"

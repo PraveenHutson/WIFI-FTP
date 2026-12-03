@@ -232,6 +232,17 @@ class WebServer {
       return;
     }
 
+    // Shared intent queue (Android Share Sheet compatibility fallback on desktop)
+    if (pathname === '/api/shared-queue' && (req.method === 'GET' || req.method === 'DELETE')) {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      if (req.method === 'DELETE') {
+        res.end(JSON.stringify({ success: true }));
+      } else {
+        res.end(JSON.stringify({ dir: null, count: 0, files: [] }));
+      }
+      return;
+    }
+
     // QR Code vector SVG endpoint
     if (pathname === '/api/qr.svg' && req.method === 'GET') {
       const text = parsedUrl.searchParams.get('text') || `http://localhost:${this.port}`;

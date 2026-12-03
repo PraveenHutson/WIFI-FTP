@@ -272,6 +272,38 @@ class KotlinWebServer(
                     }
                 }
 
+                pathname == "/api/shared-queue" && method == "GET" -> {
+                    val inboxDir = File(context.cacheDir, "shared_inbox")
+                    val rawEntries = if (inboxDir.exists() && inboxDir.isDirectory) {
+                        inboxDir.listFiles()?.filter { it.isFile }?.sortedBy { it.name.lowercase() } ?: emptyList()
+                    } else {
+                        emptyList()
+                    }
+                    val fileItems = JSONArray()
+                    for (item in rawEntries) {
+                        fileItems.put(JSONObject().apply {
+                            put("name", item.name)
+                            put("isDirectory", false)
+                            put("size", item.length())
+                            put("mtime", item.lastModified())
+                            put("path", item.absolutePath)
+                        })
+                    }
+                    sendJson(out, 200, JSONObject().apply {
+                        put("dir", inboxDir.absolutePath)
+                        put("count", rawEntries.size)
+                        put("files", fileItems)
+                    })
+                }
+
+                pathname == "/api/shared-queue" && method == "DELETE" -> {
+                    val inboxDir = File(context.cacheDir, "shared_inbox")
+                    if (inboxDir.exists() && inboxDir.isDirectory) {
+                        inboxDir.listFiles()?.forEach { it.delete() }
+                    }
+                    sendJson(out, 200, JSONObject().put("success", true))
+                }
+
                 pathname == "/api/drives" && method == "GET" -> {
                     val json = JSONObject().apply {
                         put("drives", drivesToJson(NetworkUtils.getStorageVolumes(context)))
@@ -308,13 +340,14 @@ class KotlinWebServer(
                             put("ftpRoot", ftpServer.rootDir)
                         })
                     } else {
+                        val sharedInboxDir = File(context.cacheDir, "shared_inbox")
                         val dir = File(targetPath)
                         if (!dir.exists() || !dir.isDirectory) {
                             sendJson(out, 404, JSONObject().put("error", "Directory not accessible"))
                             return
                         }
 
-                        val isVolumeRoot = volumes.any { it.path == dir.absolutePath }
+                        val isVolumeRoot = volumes.any { it.path == dir.absolutePath } || dir.absolutePath == sharedInboxDir.absolutePath
                         val parentDir: Any = if (isVolumeRoot) "DRIVES" else (dir.parentFile?.absolutePath ?: "DRIVES")
 
                         val rawEntries = dir.listFiles()?.toList() ?: emptyList()

@@ -11,7 +11,9 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.provider.MediaStore
+import android.provider.OpenableColumns
 import android.provider.Settings
+import android.webkit.MimeTypeMap
 import android.webkit.PermissionRequest
 import android.webkit.URLUtil
 import android.webkit.ValueCallback
@@ -24,14 +26,19 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import java.io.File
+import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.atomic.AtomicBoolean
 
 class MainActivity : AppCompatActivity() {
 
     private lateinit var webView: WebView
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
     private var pendingWebPermissionRequest: PermissionRequest? = null
+    private val pendingShareQueued = AtomicBoolean(false)
+    private val webServerReady = AtomicBoolean(false)
 
     private val cameraPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -73,7 +80,8 @@ class MainActivity : AppCompatActivity() {
         setContentView(webView)
 
         configureWebView()
-        checkAndRequestPermissions()
+        val launchedViaShare = handleIncomingShareIntent(intent)
+        checkAndRequestPermissions(skipAllFilesPrompt = launchedViaShare)
 
         val serviceIntent = Intent(this, FtpServerService::class.java).apply {
             action = FtpServerService.ACTION_START
@@ -81,6 +89,131 @@ class MainActivity : AppCompatActivity() {
         ContextCompat.startForegroundService(this, serviceIntent)
 
         loadLocalServerWhenReady()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingShareIntent(intent)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun extractSharedUris(incomingIntent: Intent?): List<Uri> {
+        if (incomingIntent == null) return emptyList()
+        val action = incomingIntent.action ?: return emptyList()
+        val result = linkedSetOf<Uri>()
+
+        if (action == Intent.ACTION_SEND) {
+            val singleUri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                incomingIntent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+            } else {
+                incomingIntent.getParcelableExtra(Intent.EXTRA_STREAM) as? Uri
+            }
+            if (singleUri != null) result.add(singleUri)
+        } else if (action == Intent.ACTION_SEND_MULTIPLE) {
+            val multiUris = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                incomingIntent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
+            } else {
+                incomingIntent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)
+            }
+            if (multiUris != null) {
+                for (u in multiUris) {
+                    if (u != null) result.add(u)
+                }
+            }
+        }
+
+        val clip = incomingIntent.clipData
+        if (clip != null) {
+            for (i in 0 until clip.itemCount) {
+                val u = clip.getItemAt(i)?.uri
+                if (u != null) result.add(u)
+            }
+        }
+        return result.toList()
+    }
+
+    private fun resolveDisplayName(uri: Uri, index: Int): String {
+        var rawName: String? = null
+        try {
+            contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (idx >= 0) rawName = cursor.getString(idx)
+                }
+            }
+        } catch (_: Exception) {
+        }
+
+        val fallbackBase = rawName?.trim()?.takeIf { it.isNotEmpty() }
+            ?: uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotEmpty() }
+            ?: "shared_item_${index + 1}"
+
+        var safeName = fallbackBase.replace(Regex("[\\\\/:*?\"<>|]"), "_")
+        if (!safeName.contains('.')) {
+            val mime = try { contentResolver.getType(uri) } catch (_: Exception) { null }
+            val ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime)
+            if (!ext.isNullOrBlank()) safeName = "$safeName.$ext"
+        }
+        return safeName
+    }
+
+    private fun handleIncomingShareIntent(incomingIntent: Intent?): Boolean {
+        val uris = extractSharedUris(incomingIntent)
+        if (uris.isEmpty()) return false
+
+        pendingShareQueued.set(true)
+        Thread {
+            val inboxDir = File(cacheDir, "shared_inbox").apply { mkdirs() }
+            inboxDir.listFiles()?.forEach { it.delete() }
+
+            var stagedCount = 0
+            for ((idx, uri) in uris.withIndex()) {
+                try {
+                    val baseName = resolveDisplayName(uri, idx)
+                    var destFile = File(inboxDir, baseName)
+                    if (destFile.exists()) {
+                        val dot = baseName.lastIndexOf('.')
+                        val stem = if (dot > 0) baseName.substring(0, dot) else baseName
+                        val ext = if (dot > 0) baseName.substring(dot) else ""
+                        destFile = File(inboxDir, "${stem}_${idx + 1}$ext")
+                    }
+                    contentResolver.openInputStream(uri)?.use { input ->
+                        FileOutputStream(destFile).use { output ->
+                            input.copyTo(output, bufferSize = 65536)
+                        }
+                    }
+                    if (destFile.exists() && destFile.length() > 0L) {
+                        stagedCount++
+                    }
+                } catch (_: Exception) {
+                }
+            }
+
+            runOnUiThread {
+                if (stagedCount > 0) {
+                    Toast.makeText(
+                        this,
+                        "$stagedCount shared item(s) ready in FTP Client",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    if (webServerReady.get()) {
+                        val currentUrl = webView.url ?: ""
+                        if (currentUrl.startsWith("http://127.0.0.1:8080")) {
+                            webView.evaluateJavascript(
+                                "window.__onMatrixSharedIntent && window.__onMatrixSharedIntent();",
+                                null
+                            )
+                        } else {
+                            webView.loadUrl("http://127.0.0.1:8080/?tab=client&shared=1")
+                        }
+                    }
+                } else {
+                    Toast.makeText(this, "Unable to read shared item(s)", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }.start()
+        return true
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -203,7 +336,13 @@ class MainActivity : AppCompatActivity() {
             }
             runOnUiThread {
                 if (ready) {
-                    webView.loadUrl("http://127.0.0.1:8080/")
+                    webServerReady.set(true)
+                    val targetUrl = if (pendingShareQueued.get()) {
+                        "http://127.0.0.1:8080/?tab=client&shared=1"
+                    } else {
+                        "http://127.0.0.1:8080/"
+                    }
+                    webView.loadUrl(targetUrl)
                 } else {
                     webView.loadUrl("file:///android_asset/index.html")
                 }
@@ -211,7 +350,7 @@ class MainActivity : AppCompatActivity() {
         }.start()
     }
 
-    private fun checkAndRequestPermissions() {
+    private fun checkAndRequestPermissions(skipAllFilesPrompt: Boolean = false) {
         val runtimePermissions = mutableListOf<String>()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
@@ -232,7 +371,7 @@ class MainActivity : AppCompatActivity() {
             ActivityCompat.requestPermissions(this, runtimePermissions.toTypedArray(), 101)
         }
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !Environment.isExternalStorageManager()) {
+        if (!skipAllFilesPrompt && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !Environment.isExternalStorageManager()) {
             try {
                 val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
                     data = Uri.parse("package:$packageName")

@@ -252,6 +252,9 @@ const { useState, useEffect, useRef } = React;
       const [qrScanError, setQrScanError] = useState('');
       const [qrScanAutoConnect, setQrScanAutoConnect] = useState(true);
       const [qrManualInput, setQrManualInput] = useState('');
+      const [sharedQueueCount, setSharedQueueCount] = useState(0);
+      const [sharedQueueDir, setSharedQueueDir] = useState('');
+      const sharedQueueDirRef = useRef('');
       const [settings, setSettings] = useState({
         port: 2121,
         user: 'admin',
@@ -359,7 +362,51 @@ const { useState, useEffect, useRef } = React;
         }
       };
 
+      const loadSharedGalleryQueue = async () => {
+        try {
+          const res = await fetch('/api/shared-queue');
+          if (!res.ok) return;
+          const data = await res.json();
+          if (data.files && data.files.length > 0 && data.dir) {
+            sharedQueueDirRef.current = data.dir;
+            setSharedQueueDir(data.dir);
+            setSharedQueueCount(data.files.length);
+            setClientLocalFiles(data.files);
+            setClientLocalDir(data.dir);
+            setClientLocalParent('DRIVES');
+            setClientLocalDrivesView(false);
+            setClientLocalSelected(data.files.map((f) => f.path));
+            setActiveTab('client');
+            showToast(`${data.files.length} shared file(s) ready to upload in FTP Client`, 'success');
+          }
+        } catch (_) {}
+      };
+
+      const clearSharedGalleryQueue = async () => {
+        try {
+          await fetch('/api/shared-queue', { method: 'DELETE' });
+        } catch (_) {}
+        sharedQueueDirRef.current = '';
+        setSharedQueueCount(0);
+        setSharedQueueDir('');
+        setClientLocalSelected([]);
+        fetchClientLocalFiles(shortcutsList[0]?.path || 'DRIVES');
+      };
+
       useEffect(() => {
+        window.__onMatrixSharedIntent = () => {
+          loadSharedGalleryQueue();
+        };
+
+        const searchParams = new URLSearchParams(window.location.search || '');
+        const initialTab = searchParams.get('tab');
+        if (initialTab && ['hub', 'client', 'files', 'settings', 'logs'].includes(initialTab)) {
+          setActiveTab(initialTab);
+        }
+        if (searchParams.get('shared') === '1') {
+          loadSharedGalleryQueue();
+        }
+
         fetchStatus();
         const statusTimer = setInterval(fetchStatus, 5000);
         const sse = new EventSource('/api/events');
@@ -435,7 +482,9 @@ const { useState, useEffect, useRef } = React;
             }
           }
         } catch (_) {}
-        fetchClientLocalFiles(clientLocalDir === 'DRIVES' && shortcutsList[0]?.path ? shortcutsList[0].path : clientLocalDir);
+        if (!sharedQueueDirRef.current) {
+          fetchClientLocalFiles(clientLocalDir === 'DRIVES' && shortcutsList[0]?.path ? shortcutsList[0].path : clientLocalDir);
+        }
       };
 
       const fetchClientLocalFiles = async (targetDir) => {
@@ -2410,6 +2459,42 @@ const { useState, useEffect, useRef } = React;
             {/* TAB 2.5: DUAL-PANE FTP CLIENT (com.litesapp.ftpclient reference) */}
             {activeTab === 'client' && (
               <div className="space-y-5">
+                {sharedQueueCount > 0 && (
+                  <section className="p-4 sm:p-5 rounded-2xl border border-[#4D8EFF]/40 bg-[#4D8EFF]/10 flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-start gap-3 min-w-0">
+                      <div className="w-9 h-9 rounded-xl bay-surface flex items-center justify-center text-[#6DA2FF] flex-shrink-0">
+                        <Icons.Image className="w-4 h-4" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-sm font-semibold text-[#F4F5F7]">
+                          {sharedQueueCount} item(s) shared from Gallery &amp; pre-selected
+                        </div>
+                        <p className="text-xs text-[#9BA3B4] mt-0.5 leading-relaxed">
+                          Connect to your PC/phone server below (or tap Scan QR), then press <span className="text-[#F4F5F7] font-medium">Upload &rarr; Remote</span> in the Local Phone pane.
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 flex-shrink-0">
+                      {sharedQueueDir && clientLocalDir !== sharedQueueDir && (
+                        <button
+                          type="button"
+                          onClick={loadSharedGalleryQueue}
+                          className="px-3 py-1.5 rounded-xl bg-[#4D8EFF] hover:bg-[#629BFF] text-xs font-semibold text-white transition-colors"
+                        >
+                          Open shared items
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={clearSharedGalleryQueue}
+                        className="px-3 py-1.5 rounded-xl bay-surface text-xs font-medium text-[#CBD2DF] hover:text-white transition-colors"
+                      >
+                        Clear queue
+                      </button>
+                    </div>
+                  </section>
+                )}
+
                 {/* Connection Bar & Saved Profiles */}
                 <section className="p-4 sm:p-6 rounded-3xl panel-surface space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-3">

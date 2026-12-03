@@ -1,5 +1,5 @@
 {
-  "name": "MatrixWifi-Server",
+  "name": "MatrixWifi-Server&Client",
   "short_name": "MatrixWifi",
   "start_url": "/",
   "display": "standalone",

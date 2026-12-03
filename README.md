@@ -1,4 +1,4 @@
-# MatrixWifi-Server: High-Speed WiFi FTP Server & Cross-Platform Hub
+# MatrixWifi-Server&Client: High-Speed WiFi FTP Server & Cross-Platform Hub
 
 A production-grade, wireless file-sharing solution for **Windows Laptops** and **Mobile Phones (Android)**, inspired by Medha Apps' *WiFi FTP Server* (`com.medhaapps.wififtpserver`), deconstructed using **REA (Reverse Engineer Anything)** and elevated with fluid **Motion** animations.
 

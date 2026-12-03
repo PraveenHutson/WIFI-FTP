@@ -233,7 +233,7 @@ class FtpServer extends EventEmitter {
     };
 
     // Welcome banner
-    send(220, 'MatrixWifi-Server Ready. All drives accessible from phone & laptop.');
+    send(220, 'MatrixWifi-Server&Client Ready. All drives accessible from phone & laptop.');
 
     let buffer = '';
 
@@ -701,7 +701,7 @@ class FtpServer extends EventEmitter {
         break;
 
       case 'QUIT':
-        send(221, 'Goodbye from MatrixWifi-Server.');
+        send(221, 'Goodbye from MatrixWifi-Server&Client.');
         client.socket.end();
         break;
 

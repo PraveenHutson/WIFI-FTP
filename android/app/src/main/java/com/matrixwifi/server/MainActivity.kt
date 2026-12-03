@@ -171,7 +171,7 @@ class MainActivity : AppCompatActivity() {
                 request.setMimeType(mimeType)
                 request.addRequestHeader("User-Agent", userAgent)
                 request.setTitle(fileName)
-                request.setDescription("Downloading via MatrixWifi-Server")
+                request.setDescription("Downloading via MatrixWifi-Server&Client")
                 request.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
                 request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
                 val dm = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager

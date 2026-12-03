@@ -15,7 +15,7 @@ if (!fs.existsSync(sharedDir)) {
 
 const sampleReadme = path.join(sharedDir, 'Welcome_to_MatrixWifi-Server.txt');
 if (!fs.existsSync(sampleReadme)) {
-  fs.writeFileSync(sampleReadme, `Welcome to MatrixWifi-Server!
+  fs.writeFileSync(sampleReadme, `Welcome to MatrixWifi-Server&Client!
 ------------------------------------
 You have successfully connected wirelessly across your local Wi-Fi.
 You can drag and drop files here to transfer between your mobile phone and Windows laptop.
@@ -54,7 +54,7 @@ ftpServer.on('error', (err) => {
 
 async function main() {
   console.log('\n======================================================');
-  console.log('   🚀 MatrixWifi-Server - Starting Services...         ');
+  console.log('   🚀 MatrixWifi-Server&Client - Starting Services...  ');
   console.log('======================================================\n');
 
   try {

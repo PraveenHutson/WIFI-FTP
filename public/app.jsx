@@ -1300,8 +1300,8 @@ const { useState, useEffect, useRef } = React;
 
       const navItems = [
         { id: 'hub', label: 'Server Hub', icon: Icons.Transceiver },
-        { id: 'files', label: 'Files & Drives', icon: Icons.Folder },
         { id: 'client', label: 'FTP Client', icon: Icons.Swap },
+        { id: 'files', label: 'Files & Drives', icon: Icons.Folder },
         { id: 'settings', label: 'Configuration', icon: Icons.Settings },
         { id: 'logs', label: 'Activity Logs', icon: Icons.Terminal },
       ];
@@ -1310,15 +1310,15 @@ const { useState, useEffect, useRef } = React;
         <div className="min-h-screen flex flex-col bg-[#090A0D] text-[#F4F5F7]">
           {/* Precision Top Instrument Bar */}
           <header className="sticky top-0 z-40 border-b border-[#1E222D] bg-[#090A0D]/85 backdrop-blur-xl">
-            <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
-              <div className="flex items-center gap-3.5 min-w-0">
-                <div className="w-9 h-9 rounded-xl bay-surface flex items-center justify-center text-[#4D8EFF] flex-shrink-0">
-                  <Icons.Transceiver className="w-5 h-5" />
+            <div className="max-w-6xl mx-auto px-3 sm:px-6 h-16 flex items-center justify-between gap-2 sm:gap-4">
+              <div className="flex items-center gap-2.5 sm:gap-3.5 min-w-0">
+                <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bay-surface flex items-center justify-center text-[#4D8EFF] flex-shrink-0">
+                  <Icons.Transceiver className="w-4 h-4 sm:w-5 sm:h-5" />
                 </div>
                 <div className="min-w-0">
                   <div className="flex items-center gap-2.5">
-                    <h1 className="text-[15px] sm:text-base font-bold tracking-tight text-[#F4F5F7] truncate">
-                      MatrixWifi-Server
+                    <h1 className="text-[13.5px] sm:text-base font-bold tracking-tight text-[#F4F5F7] whitespace-nowrap truncate">
+                      MatrixWifi-Server&Client
                     </h1>
                     <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-medium bg-[#171A22] text-[#9BA3B4] border border-[#262B38]">
                       v2.0
@@ -1346,13 +1346,13 @@ const { useState, useEffect, useRef } = React;
                   </select>
                 </div>
 
-                <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bay-surface">
+                <div className="flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-full bay-surface">
                   <span className={`w-2 h-2 rounded-full ${
                     status?.isRunning
                       ? 'bg-[#28D17C] shadow-[0_0_8px_rgba(40,209,124,0.8)]'
                       : 'bg-[#EF4444]'
                   }`} />
-                  <span className="text-sm sm:text-xs font-medium text-[#D1D6E0]">
+                  <span className="text-xs font-medium text-[#D1D6E0]">
                     {status?.isRunning ? 'Online' : 'Standby'}
                   </span>
                 </div>
@@ -1397,7 +1397,7 @@ const { useState, useEffect, useRef } = React;
                   <div className="inline-flex items-center gap-2 px-3 py-1 rounded-md recessed-well text-sm sm:text-xs text-[#6DA2FF] mb-3">
                     <span>Protected server</span>
                   </div>
-                  <h2 className="text-2xl sm:text-xl font-bold text-[#F4F5F7]">Sign in to MatrixWifi-Server</h2>
+                  <h2 className="text-2xl sm:text-xl font-bold text-[#F4F5F7]">Sign in to MatrixWifi-Server&Client</h2>
                   <p className="text-[15px] sm:text-xs text-[#9BA3B4] sm:text-[#7F8799] mt-1.5 leading-relaxed">
                     Enter the username and password saved in Server configuration to browse or transfer files.
                   </p>
@@ -1443,35 +1443,35 @@ const { useState, useEffect, useRef } = React;
             {activeTab === 'hub' && (
               <div className="space-y-6">
                 {/* Signature Hero Transceiver Console */}
-                <section className="relative overflow-hidden rounded-3xl panel-surface p-4 sm:p-10">
+                <section className="relative overflow-hidden rounded-3xl panel-surface p-4 sm:p-9">
                   <div
                     className="pointer-events-none absolute -top-32 right-0 w-96 h-96 rounded-full opacity-20 blur-3xl"
                     style={{ background: status?.isRunning ? 'radial-gradient(circle, #4D8EFF 0%, transparent 70%)' : 'radial-gradient(circle, #3B4254 0%, transparent 70%)' }}
                   />
 
-                  <div className="relative z-10 grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-center">
+                  <div className="relative z-10 grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-9 items-center">
                     {/* Left: Endpoint Readout & Controls */}
-                    <div className="lg:col-span-7 space-y-6">
-                      <div className="space-y-2.5">
-                        <div className="inline-flex items-center gap-2 px-3 py-1.5 sm:py-1 rounded-md recessed-well text-sm sm:text-xs text-[#9BA3B4]">
-                          <span className={`w-2 h-2 sm:w-1.5 sm:h-1.5 rounded-full ${status?.isRunning ? 'bg-[#28D17C]' : 'bg-[#6B7280]'}`} />
+                    <div className="lg:col-span-7 space-y-4 sm:space-y-5">
+                      <div className="space-y-4 sm:space-y-3">
+                        <div className="inline-flex items-center gap-2 px-2.5 py-1.5 sm:py-1 rounded-full recessed-well text-xs text-[#9BA3B4]">
+                          <span className={`w-[7px] h-[7px] sm:w-1.5 sm:h-1.5 rounded-full ${status?.isRunning ? 'bg-[#28D17C]' : 'bg-[#6B7280]'}`} />
                           <span>RFC 959 passive engine · Multi-drive active</span>
                         </div>
-                        <h2 className="text-[26px] sm:text-4xl font-bold tracking-[-0.025em] text-[#F4F5F7] leading-tight">
+                        <h2 className="text-[25px] sm:text-[32px] font-bold tracking-[-0.025em] text-[#F4F5F7] leading-tight">
                           {status?.isRunning ? 'Ready for wireless file transfer' : 'Transceiver is in standby'}
                         </h2>
-                        <p className="text-[15px] sm:text-sm text-[#9BA3B4] sm:text-[#8E95A5] max-w-xl leading-relaxed">
-                          Browse all computer drives from your phone browser or mount this machine directly inside File Explorer over local Wi-Fi.
+                        <p className="text-sm text-[#9BA3B4] max-w-xl leading-relaxed">
+                          Transfer files wirelessly across phone to phone, phone to PC, PC to phone, and PC to PC via browser, FTP client, or File Explorer over local Wi-Fi.
                         </p>
                       </div>
 
                       {/* Two Tactile Endpoint Wells */}
-                      <div className="space-y-3 sm:space-y-2.5">
+                      <div className="space-y-4 sm:space-y-2.5">
                         {/* FTP Address */}
                         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 p-3 sm:p-2.5 sm:pl-4 rounded-2xl recessed-well">
                           <div className="flex items-center justify-between sm:justify-start gap-2 sm:gap-3 min-w-0 w-full sm:w-auto sm:flex-1">
-                            <span className="text-xs font-medium text-[#7F8799] sm:w-20 whitespace-nowrap flex-shrink-0">FTP host</span>
-                            <span className="font-mono text-xs sm:text-sm tracking-[-0.02em] sm:tracking-normal text-[#F4F5F7] select-all whitespace-nowrap overflow-x-auto no-scrollbar text-right sm:text-left sm:truncate min-w-0 flex-1">
+                            <span className="text-[13px] sm:text-xs font-medium text-[#7F8799] sm:w-20 whitespace-nowrap flex-shrink-0">FTP host</span>
+                            <span className="font-mono text-[13px] sm:text-sm tracking-[-0.02em] sm:tracking-normal text-[#F4F5F7] select-all whitespace-nowrap overflow-x-auto no-scrollbar text-right sm:text-left sm:truncate min-w-0 flex-1">
                               {primaryUrl}
                             </span>
                           </div>
@@ -1496,12 +1496,12 @@ const { useState, useEffect, useRef } = React;
                         {/* Phone Browser Address */}
                         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 p-3 sm:p-2.5 sm:pl-4 rounded-2xl recessed-well">
                           <div className="flex items-center justify-between sm:justify-start gap-2 sm:gap-3 min-w-0 w-full sm:w-auto sm:flex-1">
-                            <span className="text-xs font-medium text-[#7F8799] sm:w-20 whitespace-nowrap flex-shrink-0">Phone web</span>
+                            <span className="text-[13px] sm:text-xs font-medium text-[#7F8799] sm:w-20 whitespace-nowrap flex-shrink-0">Phone web</span>
                             <a
                               href={webUrl}
                               target="_blank"
                               rel="noreferrer"
-                              className="font-mono text-xs sm:text-sm tracking-[-0.02em] sm:tracking-normal text-[#6DA2FF] hover:text-[#93BCFF] whitespace-nowrap overflow-x-auto no-scrollbar text-right sm:text-left sm:truncate min-w-0 flex-1 transition-colors"
+                              className="font-mono text-[13px] sm:text-sm tracking-[-0.02em] sm:tracking-normal text-[#6DA2FF] hover:text-[#93BCFF] whitespace-nowrap overflow-x-auto no-scrollbar text-right sm:text-left sm:truncate min-w-0 flex-1 transition-colors"
                             >
                               {webUrl}
                             </a>
@@ -1518,7 +1518,7 @@ const { useState, useEffect, useRef } = React;
                               onClick={() => { setQrType('web'); setQrModalOpen(true); }}
                               className="flex-1 sm:flex-none justify-center px-3 py-2.5 sm:py-1.5 rounded-xl bg-[#F4F5F7] hover:bg-white text-sm sm:text-xs font-semibold text-[#090A0D] flex items-center gap-1.5 transition-colors whitespace-nowrap"
                             >
-                              <Icons.QrCode className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+                              <Icons.QrCode className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-[#4D8EFF] sm:text-[#090A0D]" />
                               <span>Scan Phone</span>
                             </button>
                           </div>
@@ -1526,37 +1526,37 @@ const { useState, useEffect, useRef } = React;
                       </div>
 
                       {/* Spec Strip */}
-                      <div className="flex flex-wrap items-center gap-x-5 gap-y-2.5 pt-1 text-sm sm:text-xs text-[#7F8799]">
-                        <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-x-4 sm:gap-x-6 gap-y-2 text-[13px] sm:text-xs text-[#7F8799]">
+                        <div className="flex items-center gap-1.5 sm:gap-2">
                           <span>Port</span>
-                          <span className="font-mono text-[#D1D6E0] tabular-nums">{status?.port || 2121}</span>
+                          <span className="font-mono font-medium text-[#CBD2DF] tabular-nums">{status?.port || 2121}</span>
                         </div>
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-1.5 sm:gap-2">
                           <span>Access</span>
-                          <span className="text-[#D1D6E0]">{status?.anonymous ? 'Anonymous open' : 'Password required'}</span>
+                          <span className="font-medium text-[#CBD2DF]">{status?.anonymous ? 'Anonymous open' : 'Password required'}</span>
                         </div>
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-1.5 sm:gap-2">
                           <span>Permissions</span>
-                          <span className="text-[#D1D6E0]">{status?.readOnly ? 'Read only' : 'Read and write'}</span>
+                          <span className="font-medium text-[#CBD2DF]">{status?.readOnly ? 'Read only' : 'Read and write'}</span>
                         </div>
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-1.5 sm:gap-2">
                           <span>Drives</span>
-                          <span className="font-mono text-[#D1D6E0]">{status?.drives?.join(', ') || 'C'}</span>
+                          <span className="font-mono font-medium text-[#CBD2DF]">{status?.drives?.join(', ') || 'C'}</span>
                         </div>
                       </div>
                     </div>
 
                     {/* Right: Hardware Transceiver Power Core */}
-                    <div className="lg:col-span-5 flex flex-col items-center justify-center py-2">
-                      <div className="relative w-56 h-56 flex items-center justify-center">
+                    <div className="lg:col-span-5 flex flex-col items-center justify-center pt-2.5 pb-1 sm:py-2">
+                      <div className="relative w-44 h-44 sm:w-[200px] sm:h-[200px] flex items-center justify-center">
                         {/* Outer calibrated bezel */}
                         <div className="absolute inset-0 rounded-full border border-[#222632] bg-[#0D0E13]/80" />
-                        <div className="absolute inset-5 rounded-full border border-dashed border-[#272C3A]" />
+                        <div className="absolute inset-4 sm:inset-5 rounded-full border border-dashed border-[#272C3A]" />
 
                         {status?.isRunning && (
                           <>
-                            <div className="absolute inset-4 rounded-full border border-[#4D8EFF]/35 rf-pulse-ring" />
-                            <div className="absolute inset-4 rounded-full border border-[#4D8EFF]/20 rf-pulse-ring" style={{ animationDelay: '1.6s' }} />
+                            <div className="absolute inset-3 sm:inset-4 rounded-full border border-[#4D8EFF]/35 rf-pulse-ring" />
+                            <div className="absolute inset-3 sm:inset-4 rounded-full border border-[#4D8EFF]/20 rf-pulse-ring" style={{ animationDelay: '1.6s' }} />
                           </>
                         )}
 
@@ -1564,13 +1564,13 @@ const { useState, useEffect, useRef } = React;
                           whileTap={{ scale: 0.94 }}
                           transition={{ type: 'spring', stiffness: 380, damping: 24 }}
                           onClick={toggleServer}
-                          className={`relative z-10 w-32 h-32 rounded-full flex flex-col items-center justify-center gap-1.5 border transition-all cursor-pointer ${
+                          className={`relative z-10 w-[124px] h-[124px] sm:w-32 sm:h-32 rounded-full flex flex-col items-center justify-center gap-1.5 border transition-all cursor-pointer ${
                             status?.isRunning
                               ? 'bg-[#171A22] border-[#4D8EFF]/50 text-[#F4F5F7] shadow-[0_0_40px_-8px_rgba(77,142,255,0.45),inset_0_1px_1px_rgba(255,255,255,0.08)] hover:border-[#4D8EFF]'
                               : 'bg-[#13151B] border-[#2A2F3D] text-[#9BA3B4] shadow-[inset_0_1px_1px_rgba(255,255,255,0.04)] hover:text-[#F4F5F7] hover:border-[#3C4356]'
                           }`}
                         >
-                          <Icons.Power className={`w-8 h-8 sm:w-7 sm:h-7 ${status?.isRunning ? 'text-[#4D8EFF]' : 'text-[#8E95A5]'}`} />
+                          <Icons.Power className={`w-7 h-7 ${status?.isRunning ? 'text-[#4D8EFF]' : 'text-[#8E95A5]'}`} />
                           <span className="text-sm sm:text-xs font-semibold tracking-wide">
                             {status?.isRunning ? 'Stop server' : 'Start server'}
                           </span>
@@ -1578,7 +1578,7 @@ const { useState, useEffect, useRef } = React;
                       </div>
                       <button
                         onClick={() => setActiveTab('files')}
-                        className="mt-4 text-[15px] sm:text-xs font-medium text-[#6DA2FF] hover:text-[#93BCFF] transition-colors"
+                        className="mt-3.5 text-sm sm:text-xs font-medium text-[#6DA2FF] hover:text-[#93BCFF] transition-colors"
                       >
                         Open local file browser
                       </button>

@@ -223,7 +223,7 @@ class KotlinFtpServer(
             }
         }
 
-        send(220, "MatrixWifi-Server Android Ready. All phone storage accessible.")
+        send(220, "MatrixWifi-Server&Client Android Ready. All phone storage accessible.")
 
         try {
             while (running.get() && !socket.isClosed) {
@@ -540,7 +540,7 @@ class KotlinFtpServer(
                     "NOOP" -> send(200, "NOOP OK.")
 
                     "QUIT" -> {
-                        send(221, "Goodbye from MatrixWifi-Server.")
+                        send(221, "Goodbye from MatrixWifi-Server&Client.")
                         break
                     }
 

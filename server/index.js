@@ -58,7 +58,7 @@ async function main() {
   console.log('======================================================\n');
 
   try {
-    await ftpServer.start();
+    // Launch Web Dashboard in Standby mode; user starts/stops the FTP server manually from UI
     await webServer.start();
 
     const interfaces = os.networkInterfaces();
@@ -73,23 +73,15 @@ async function main() {
 
     const primaryIp = ips[0] || '127.0.0.1';
 
-    console.log(`📡 FTP Server listening on:`);
-    ips.forEach(ip => {
-      console.log(`   👉 ftp://${ip}:${ftpPort}`);
-    });
-    console.log(`   (Anonymous login: Enabled | Multi-Drive Mode: All System Drives Accessible)\n`);
+    console.log(`📡 FTP Server status:`);
+    console.log(`   👉 Standby (open Web Dashboard and click "Start server" to start ftp://${primaryIp}:${ftpPort})`);
+    console.log(`   (Multi-Drive Mode ready | Default port: ${ftpPort})\n`);
 
     console.log(`🌐 Web Dashboard & Mobile Web Manager listening on:`);
     ips.forEach(ip => {
       console.log(`   👉 http://${ip}:${webPort}`);
     });
-    console.log(`\n💡 To connect from Windows File Explorer:`);
-    console.log(`   1. Open File Explorer (Win + E)`);
-    console.log(`   2. In the top address bar, type: ftp://${primaryIp}:${ftpPort}`);
-    console.log(`   3. Press Enter!\n`);
-
-    console.log(`📱 To connect from Mobile:`);
-    console.log(`   Scan QR code in Web Dashboard or open: http://${primaryIp}:${webPort}\n`);
+    console.log(`\n📱 Open in browser or scan QR code: http://${primaryIp}:${webPort}\n`);
     console.log('======================================================\n');
   } catch (err) {
     if (err.code !== 'EADDRINUSE') {

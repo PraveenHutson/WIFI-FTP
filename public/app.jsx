@@ -92,12 +92,6 @@ const { useState, useEffect, useRef } = React;
           <path strokeLinecap="round" strokeLinejoin="round" d="M4 12a8 8 0 0113.86-5.46L20 8.5M20 4v4.5h-4.5M20 12a8 8 0 01-13.86 5.46L4 15.5M4 20v-4.5h4.5" />
         </svg>
       ),
-      Layers: ({ className = "w-4 h-4" }) => (
-        <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.6}>
-          <path strokeLinecap="round" strokeLinejoin="round" d="M12 3l9 4.5-9 4.5-9-4.5L12 3z" />
-          <path strokeLinecap="round" strokeLinejoin="round" d="M3 12l9 4.5 9-4.5M3 16.5L12 21l9-4.5" />
-        </svg>
-      ),
       ArrowUp: ({ className = "w-4 h-4" }) => (
         <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.7}>
           <path strokeLinecap="round" strokeLinejoin="round" d="M12 19V5m0 0l-5.5 5.5M12 5l5.5 5.5" />
@@ -1308,9 +1302,8 @@ const { useState, useEffect, useRef } = React;
         { id: 'hub', label: 'Server Hub', icon: Icons.Transceiver },
         { id: 'files', label: 'Files & Drives', icon: Icons.Folder },
         { id: 'client', label: 'FTP Client', icon: Icons.Swap },
-        { id: 'logs', label: 'Activity Logs', icon: Icons.Terminal },
         { id: 'settings', label: 'Configuration', icon: Icons.Settings },
-        { id: 'mobile', label: 'Architecture', icon: Icons.Layers },
+        { id: 'logs', label: 'Activity Logs', icon: Icons.Terminal },
       ];
 
       return (
@@ -1359,7 +1352,7 @@ const { useState, useEffect, useRef } = React;
                       ? 'bg-[#28D17C] shadow-[0_0_8px_rgba(40,209,124,0.8)]'
                       : 'bg-[#EF4444]'
                   }`} />
-                  <span className="text-xs font-medium text-[#D1D6E0]">
+                  <span className="text-sm sm:text-xs font-medium text-[#D1D6E0]">
                     {status?.isRunning ? 'Online' : 'Standby'}
                   </span>
                 </div>
@@ -1367,7 +1360,7 @@ const { useState, useEffect, useRef } = React;
             </div>
 
             {/* Segmented Tab Strip */}
-            <div className="max-w-6xl mx-auto px-4 sm:px-6 pb-3 pt-1">
+            <div className="max-w-6xl mx-auto px-3 sm:px-6 pb-3 pt-1">
               <nav className="inline-flex max-w-full overflow-x-auto custom-scrollbar p-1 rounded-xl recessed-well gap-1">
                 {navItems.map(tab => {
                   const TabIcon = tab.icon;
@@ -1376,7 +1369,7 @@ const { useState, useEffect, useRef } = React;
                     <button
                       key={tab.id}
                       onClick={() => setActiveTab(tab.id)}
-                      className={`relative flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs sm:text-[13px] font-medium transition-colors whitespace-nowrap z-10 ${
+                      className={`relative flex items-center gap-2 px-3.5 py-2 sm:py-1.5 rounded-lg text-sm sm:text-[13px] font-medium transition-colors whitespace-nowrap z-10 ${
                         active ? 'text-[#F4F5F7]' : 'text-[#7F8799] hover:text-[#CBD2DF]'
                       }`}
                     >
@@ -1387,7 +1380,7 @@ const { useState, useEffect, useRef } = React;
                           className="absolute inset-0 rounded-lg bay-surface -z-10"
                         />
                       )}
-                      <TabIcon className={`w-3.5 h-3.5 ${active ? 'text-[#4D8EFF]' : ''}`} />
+                      <TabIcon className={`w-4 h-4 sm:w-3.5 sm:h-3.5 ${active ? 'text-[#4D8EFF]' : ''}`} />
                       <span>{tab.label}</span>
                     </button>
                   );
@@ -1397,48 +1390,48 @@ const { useState, useEffect, useRef } = React;
           </header>
 
           {/* Main Content */}
-          <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-8">
+          <main className="flex-1 max-w-6xl w-full mx-auto px-3 sm:px-6 py-4 sm:py-8">
             {status?.authRequired ? (
               <div className="max-w-md mx-auto mt-8 p-6 sm:p-8 rounded-3xl panel-surface space-y-5">
                 <div>
-                  <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-md recessed-well text-xs text-[#6DA2FF] mb-3">
+                  <div className="inline-flex items-center gap-2 px-3 py-1 rounded-md recessed-well text-sm sm:text-xs text-[#6DA2FF] mb-3">
                     <span>Protected server</span>
                   </div>
-                  <h2 className="text-xl font-bold text-[#F4F5F7]">Sign in to MatrixWifi-Server</h2>
-                  <p className="text-xs text-[#7F8799] mt-1">
+                  <h2 className="text-2xl sm:text-xl font-bold text-[#F4F5F7]">Sign in to MatrixWifi-Server</h2>
+                  <p className="text-[15px] sm:text-xs text-[#9BA3B4] sm:text-[#7F8799] mt-1.5 leading-relaxed">
                     Enter the username and password saved in Server configuration to browse or transfer files.
                   </p>
                 </div>
                 <form onSubmit={handleRemoteLogin} className="space-y-4">
                   <div>
-                    <label className="block text-xs font-medium text-[#9BA3B4] mb-1.5">Username</label>
+                    <label className="block text-sm sm:text-xs font-medium text-[#9BA3B4] mb-1.5">Username</label>
                     <input
                       type="text"
                       value={loginForm.user}
                       onChange={(e) => setLoginForm({ ...loginForm, user: e.target.value })}
-                      className="w-full recessed-well rounded-xl px-3.5 py-2.5 text-sm text-[#F4F5F7] focus:outline-none focus:border-[#4D8EFF]"
+                      className="w-full recessed-well rounded-xl px-3.5 py-2.5 text-[15px] sm:text-sm text-[#F4F5F7] focus:outline-none focus:border-[#4D8EFF]"
                       required
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-medium text-[#9BA3B4] mb-1.5">Password</label>
+                    <label className="block text-sm sm:text-xs font-medium text-[#9BA3B4] mb-1.5">Password</label>
                     <input
                       type="password"
                       value={loginForm.password}
                       onChange={(e) => setLoginForm({ ...loginForm, password: e.target.value })}
                       placeholder="Enter server password"
-                      className="w-full recessed-well rounded-xl px-3.5 py-2.5 text-sm text-[#F4F5F7] focus:outline-none focus:border-[#4D8EFF]"
+                      className="w-full recessed-well rounded-xl px-3.5 py-2.5 text-[15px] sm:text-sm text-[#F4F5F7] focus:outline-none focus:border-[#4D8EFF]"
                       required
                     />
                   </div>
                   {loginError && (
-                    <div className="p-2.5 rounded-xl bg-[#EF4444]/15 border border-[#EF4444]/30 text-xs text-[#F87171]">
+                    <div className="p-3 sm:p-2.5 rounded-xl bg-[#EF4444]/15 border border-[#EF4444]/30 text-sm sm:text-xs text-[#F87171]">
                       {loginError}
                     </div>
                   )}
                   <button
                     type="submit"
-                    className="w-full py-3 bg-[#F4F5F7] hover:bg-white text-[#090A0D] text-sm font-semibold rounded-xl transition-colors"
+                    className="w-full py-3 bg-[#F4F5F7] hover:bg-white text-[#090A0D] text-[15px] sm:text-sm font-semibold rounded-xl transition-colors"
                   >
                     Sign in
                   </button>
@@ -1460,72 +1453,72 @@ const { useState, useEffect, useRef } = React;
                     {/* Left: Endpoint Readout & Controls */}
                     <div className="lg:col-span-7 space-y-6">
                       <div className="space-y-2.5">
-                        <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-md recessed-well text-xs text-[#9BA3B4]">
-                          <span className={`w-1.5 h-1.5 rounded-full ${status?.isRunning ? 'bg-[#28D17C]' : 'bg-[#6B7280]'}`} />
+                        <div className="inline-flex items-center gap-2 px-3 py-1.5 sm:py-1 rounded-md recessed-well text-sm sm:text-xs text-[#9BA3B4]">
+                          <span className={`w-2 h-2 sm:w-1.5 sm:h-1.5 rounded-full ${status?.isRunning ? 'bg-[#28D17C]' : 'bg-[#6B7280]'}`} />
                           <span>RFC 959 passive engine · Multi-drive active</span>
                         </div>
-                        <h2 className="text-2xl sm:text-4xl font-bold tracking-[-0.025em] text-[#F4F5F7] leading-tight">
+                        <h2 className="text-[26px] sm:text-4xl font-bold tracking-[-0.025em] text-[#F4F5F7] leading-tight">
                           {status?.isRunning ? 'Ready for wireless file transfer' : 'Transceiver is in standby'}
                         </h2>
-                        <p className="text-sm text-[#8E95A5] max-w-xl leading-relaxed">
+                        <p className="text-[15px] sm:text-sm text-[#9BA3B4] sm:text-[#8E95A5] max-w-xl leading-relaxed">
                           Browse all computer drives from your phone browser or mount this machine directly inside File Explorer over local Wi-Fi.
                         </p>
                       </div>
 
                       {/* Two Tactile Endpoint Wells */}
-                      <div className="space-y-2.5">
+                      <div className="space-y-3 sm:space-y-2.5">
                         {/* FTP Address */}
-                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 p-2.5 sm:pl-4 rounded-2xl recessed-well">
-                          <div className="flex items-center gap-2 sm:gap-3 min-w-0 w-full sm:w-auto sm:flex-1">
-                            <span className="text-[11px] sm:text-xs font-medium text-[#7F8799] w-[58px] sm:w-20 whitespace-nowrap flex-shrink-0">FTP host</span>
-                            <span className="font-mono text-[11px] sm:text-sm tracking-[-0.02em] sm:tracking-normal text-[#F4F5F7] select-all whitespace-nowrap overflow-x-auto no-scrollbar sm:truncate min-w-0 flex-1">
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 p-3 sm:p-2.5 sm:pl-4 rounded-2xl recessed-well">
+                          <div className="flex items-center justify-between sm:justify-start gap-2 sm:gap-3 min-w-0 w-full sm:w-auto sm:flex-1">
+                            <span className="text-xs font-medium text-[#7F8799] sm:w-20 whitespace-nowrap flex-shrink-0">FTP host</span>
+                            <span className="font-mono text-xs sm:text-sm tracking-[-0.02em] sm:tracking-normal text-[#F4F5F7] select-all whitespace-nowrap overflow-x-auto no-scrollbar text-right sm:text-left sm:truncate min-w-0 flex-1">
                               {primaryUrl}
                             </span>
                           </div>
-                          <div className="flex items-center gap-1.5 w-full sm:w-auto flex-shrink-0">
+                          <div className="flex items-center gap-2 sm:gap-1.5 w-full sm:w-auto flex-shrink-0">
                             <button
                               onClick={() => copyText(primaryUrl, 'ftp')}
-                              className="flex-1 sm:flex-none justify-center px-3 py-1.5 rounded-xl bay-surface hover:border-[#3A4154] text-xs font-medium text-[#E5E7EB] flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                              className="flex-1 sm:flex-none justify-center px-3 py-2.5 sm:py-1.5 rounded-xl bay-surface hover:border-[#3A4154] text-sm sm:text-xs font-medium text-[#E5E7EB] flex items-center gap-1.5 transition-colors whitespace-nowrap"
                             >
-                              {copiedKey === 'ftp' ? <Icons.Check className="w-3.5 h-3.5 text-[#28D17C]" /> : <Icons.Copy className="w-3.5 h-3.5 text-[#8E95A5]" />}
+                              {copiedKey === 'ftp' ? <Icons.Check className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-[#28D17C]" /> : <Icons.Copy className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-[#8E95A5]" />}
                               <span>{copiedKey === 'ftp' ? 'Copied' : 'Copy'}</span>
                             </button>
                             <button
                               onClick={() => { setQrType('ftp'); setQrModalOpen(true); }}
-                              className="flex-1 sm:flex-none justify-center px-3 py-1.5 rounded-xl bay-surface hover:border-[#3A4154] text-xs font-medium text-[#E5E7EB] flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                              className="flex-1 sm:flex-none justify-center px-3 py-2.5 sm:py-1.5 rounded-xl bay-surface hover:border-[#3A4154] text-sm sm:text-xs font-medium text-[#E5E7EB] flex items-center gap-1.5 transition-colors whitespace-nowrap"
                             >
-                              <Icons.QrCode className="w-3.5 h-3.5 text-[#4D8EFF]" />
+                              <Icons.QrCode className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-[#4D8EFF]" />
                               <span>QR</span>
                             </button>
                           </div>
                         </div>
 
                         {/* Phone Browser Address */}
-                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 p-2.5 sm:pl-4 rounded-2xl recessed-well">
-                          <div className="flex items-center gap-2 sm:gap-3 min-w-0 w-full sm:w-auto sm:flex-1">
-                            <span className="text-[11px] sm:text-xs font-medium text-[#7F8799] w-[58px] sm:w-20 whitespace-nowrap flex-shrink-0">Phone web</span>
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 p-3 sm:p-2.5 sm:pl-4 rounded-2xl recessed-well">
+                          <div className="flex items-center justify-between sm:justify-start gap-2 sm:gap-3 min-w-0 w-full sm:w-auto sm:flex-1">
+                            <span className="text-xs font-medium text-[#7F8799] sm:w-20 whitespace-nowrap flex-shrink-0">Phone web</span>
                             <a
                               href={webUrl}
                               target="_blank"
                               rel="noreferrer"
-                              className="font-mono text-[11px] sm:text-sm tracking-[-0.02em] sm:tracking-normal text-[#6DA2FF] hover:text-[#93BCFF] whitespace-nowrap overflow-x-auto no-scrollbar sm:truncate min-w-0 flex-1 transition-colors"
+                              className="font-mono text-xs sm:text-sm tracking-[-0.02em] sm:tracking-normal text-[#6DA2FF] hover:text-[#93BCFF] whitespace-nowrap overflow-x-auto no-scrollbar text-right sm:text-left sm:truncate min-w-0 flex-1 transition-colors"
                             >
                               {webUrl}
                             </a>
                           </div>
-                          <div className="flex items-center gap-1.5 w-full sm:w-auto flex-shrink-0">
+                          <div className="flex items-center gap-2 sm:gap-1.5 w-full sm:w-auto flex-shrink-0">
                             <button
                               onClick={() => copyText(webUrl, 'web')}
-                              className="flex-1 sm:flex-none justify-center px-3 py-1.5 rounded-xl bay-surface hover:border-[#3A4154] text-xs font-medium text-[#E5E7EB] flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                              className="flex-1 sm:flex-none justify-center px-3 py-2.5 sm:py-1.5 rounded-xl bay-surface hover:border-[#3A4154] text-sm sm:text-xs font-medium text-[#E5E7EB] flex items-center gap-1.5 transition-colors whitespace-nowrap"
                             >
-                              {copiedKey === 'web' ? <Icons.Check className="w-3.5 h-3.5 text-[#28D17C]" /> : <Icons.Copy className="w-3.5 h-3.5 text-[#8E95A5]" />}
+                              {copiedKey === 'web' ? <Icons.Check className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-[#28D17C]" /> : <Icons.Copy className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-[#8E95A5]" />}
                               <span>{copiedKey === 'web' ? 'Copied' : 'Copy'}</span>
                             </button>
                             <button
                               onClick={() => { setQrType('web'); setQrModalOpen(true); }}
-                              className="flex-1 sm:flex-none justify-center px-3 py-1.5 rounded-xl bg-[#F4F5F7] hover:bg-white text-xs font-semibold text-[#090A0D] flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                              className="flex-1 sm:flex-none justify-center px-3 py-2.5 sm:py-1.5 rounded-xl bg-[#F4F5F7] hover:bg-white text-sm sm:text-xs font-semibold text-[#090A0D] flex items-center gap-1.5 transition-colors whitespace-nowrap"
                             >
-                              <Icons.QrCode className="w-3.5 h-3.5" />
+                              <Icons.QrCode className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
                               <span>Scan Phone</span>
                             </button>
                           </div>
@@ -1533,7 +1526,7 @@ const { useState, useEffect, useRef } = React;
                       </div>
 
                       {/* Spec Strip */}
-                      <div className="flex flex-wrap items-center gap-x-6 gap-y-2 pt-1 text-xs text-[#7F8799]">
+                      <div className="flex flex-wrap items-center gap-x-5 gap-y-2.5 pt-1 text-sm sm:text-xs text-[#7F8799]">
                         <div className="flex items-center gap-2">
                           <span>Port</span>
                           <span className="font-mono text-[#D1D6E0] tabular-nums">{status?.port || 2121}</span>
@@ -1577,15 +1570,15 @@ const { useState, useEffect, useRef } = React;
                               : 'bg-[#13151B] border-[#2A2F3D] text-[#9BA3B4] shadow-[inset_0_1px_1px_rgba(255,255,255,0.04)] hover:text-[#F4F5F7] hover:border-[#3C4356]'
                           }`}
                         >
-                          <Icons.Power className={`w-7 h-7 ${status?.isRunning ? 'text-[#4D8EFF]' : 'text-[#8E95A5]'}`} />
-                          <span className="text-xs font-semibold tracking-wide">
+                          <Icons.Power className={`w-8 h-8 sm:w-7 sm:h-7 ${status?.isRunning ? 'text-[#4D8EFF]' : 'text-[#8E95A5]'}`} />
+                          <span className="text-sm sm:text-xs font-semibold tracking-wide">
                             {status?.isRunning ? 'Stop server' : 'Start server'}
                           </span>
                         </motion.button>
                       </div>
                       <button
                         onClick={() => setActiveTab('files')}
-                        className="mt-4 text-xs font-medium text-[#6DA2FF] hover:text-[#93BCFF] transition-colors"
+                        className="mt-4 text-[15px] sm:text-xs font-medium text-[#6DA2FF] hover:text-[#93BCFF] transition-colors"
                       >
                         Open local file browser
                       </button>
@@ -1597,57 +1590,57 @@ const { useState, useEffect, useRef } = React;
                 <section className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                   <div className="p-5 rounded-2xl panel-surface flex items-start justify-between">
                     <div>
-                      <p className="text-xs font-medium text-[#7F8799]">Connected clients</p>
+                      <p className="text-sm sm:text-xs font-medium text-[#8E95A5] sm:text-[#7F8799]">Connected clients</p>
                       <p className="text-3xl font-bold tracking-tight text-[#F4F5F7] mt-1.5 tabular-nums">
                         {status?.activeClients?.length || 0}
                       </p>
-                      <p className="text-xs text-[#6B7280] mt-1">
+                      <p className="text-sm sm:text-xs text-[#7F8799] sm:text-[#6B7280] mt-1">
                         {status?.activeClients?.length ? 'Active FTP sessions' : 'Waiting for connection'}
                       </p>
                     </div>
-                    <span className={`w-2 h-2 rounded-full mt-1 ${status?.activeClients?.length ? 'bg-[#28D17C]' : 'bg-[#2E3444]'}`} />
+                    <span className={`w-2.5 h-2.5 sm:w-2 sm:h-2 rounded-full mt-1 ${status?.activeClients?.length ? 'bg-[#28D17C]' : 'bg-[#2E3444]'}`} />
                   </div>
 
                   <div className="p-5 rounded-2xl panel-surface flex items-start justify-between">
                     <div>
-                      <p className="text-xs font-medium text-[#7F8799]">Received by server</p>
+                      <p className="text-sm sm:text-xs font-medium text-[#8E95A5] sm:text-[#7F8799]">Received by server</p>
                       <p className="text-3xl font-bold tracking-tight text-[#F4F5F7] mt-1.5 tabular-nums">
                         {formatBytes(status?.bytesUploaded || 0)}
                       </p>
-                      <p className="text-xs text-[#6B7280] mt-1">Incoming uploads</p>
+                      <p className="text-sm sm:text-xs text-[#7F8799] sm:text-[#6B7280] mt-1">Incoming uploads</p>
                     </div>
-                    <div className="p-2 rounded-xl recessed-well text-[#4D8EFF]">
-                      <Icons.Upload className="w-4 h-4" />
+                    <div className="p-2.5 sm:p-2 rounded-xl recessed-well text-[#4D8EFF]">
+                      <Icons.Upload className="w-5 h-5 sm:w-4 sm:h-4" />
                     </div>
                   </div>
 
                   <div className="p-5 rounded-2xl panel-surface flex items-start justify-between">
                     <div>
-                      <p className="text-xs font-medium text-[#7F8799]">Sent from server</p>
+                      <p className="text-sm sm:text-xs font-medium text-[#8E95A5] sm:text-[#7F8799]">Sent from server</p>
                       <p className="text-3xl font-bold tracking-tight text-[#F4F5F7] mt-1.5 tabular-nums">
                         {formatBytes(status?.bytesDownloaded || 0)}
                       </p>
-                      <p className="text-xs text-[#6B7280] mt-1">Outgoing downloads</p>
+                      <p className="text-sm sm:text-xs text-[#7F8799] sm:text-[#6B7280] mt-1">Outgoing downloads</p>
                     </div>
-                    <div className="p-2 rounded-xl recessed-well text-[#28D17C]">
-                      <Icons.Download className="w-4 h-4" />
+                    <div className="p-2.5 sm:p-2 rounded-xl recessed-well text-[#28D17C]">
+                      <Icons.Download className="w-5 h-5 sm:w-4 sm:h-4" />
                     </div>
                   </div>
                 </section>
 
                 {/* Connection Instructions */}
                 <section className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <div className="p-6 rounded-2xl panel-surface space-y-4">
+                  <div className="p-5 sm:p-6 rounded-2xl panel-surface space-y-4">
                     <div className="flex items-center gap-3">
-                      <div className="w-9 h-9 rounded-xl bay-surface flex items-center justify-center text-[#9BA3B4]">
-                        <Icons.Laptop className="w-4 h-4" />
+                      <div className="w-10 h-10 sm:w-9 sm:h-9 rounded-xl bay-surface flex items-center justify-center text-[#9BA3B4]">
+                        <Icons.Laptop className="w-5 h-5 sm:w-4 sm:h-4" />
                       </div>
                       <div>
-                        <h3 className="text-sm font-semibold text-[#F4F5F7]">Connect from another computer</h3>
-                        <p className="text-xs text-[#7F8799]">Mount in Windows File Explorer or Finder</p>
+                        <h3 className="text-base sm:text-sm font-semibold text-[#F4F5F7]">Connect from another computer</h3>
+                        <p className="text-sm sm:text-xs text-[#7F8799]">Mount in Windows File Explorer or Finder</p>
                       </div>
                     </div>
-                    <ol className="space-y-2.5 text-xs text-[#9BA3B4] leading-relaxed">
+                    <ol className="space-y-3 sm:space-y-2.5 text-[15px] sm:text-xs text-[#9BA3B4] leading-relaxed">
                       <li className="flex gap-2.5">
                         <span className="font-mono text-[#6B7280]">1.</span>
                         <span>Open Windows File Explorer with <kbd className="px-1.5 py-0.5 rounded bg-[#181B23] border border-[#272C3A] text-[#E5E7EB] font-mono">Win + E</kbd>.</span>
@@ -1663,17 +1656,17 @@ const { useState, useEffect, useRef } = React;
                     </ol>
                   </div>
 
-                  <div className="p-6 rounded-2xl panel-surface space-y-4">
+                  <div className="p-5 sm:p-6 rounded-2xl panel-surface space-y-4">
                     <div className="flex items-center gap-3">
-                      <div className="w-9 h-9 rounded-xl bay-surface flex items-center justify-center text-[#4D8EFF]">
-                        <Icons.Phone className="w-4 h-4" />
+                      <div className="w-10 h-10 sm:w-9 sm:h-9 rounded-xl bay-surface flex items-center justify-center text-[#4D8EFF]">
+                        <Icons.Phone className="w-5 h-5 sm:w-4 sm:h-4" />
                       </div>
                       <div>
-                        <h3 className="text-sm font-semibold text-[#F4F5F7]">Connect from your phone</h3>
-                        <p className="text-xs text-[#7F8799]">Instant browser access or native FTP app</p>
+                        <h3 className="text-base sm:text-sm font-semibold text-[#F4F5F7]">Connect from your phone</h3>
+                        <p className="text-sm sm:text-xs text-[#7F8799]">Instant browser access or native FTP app</p>
                       </div>
                     </div>
-                    <ol className="space-y-2.5 text-xs text-[#9BA3B4] leading-relaxed">
+                    <ol className="space-y-3 sm:space-y-2.5 text-[15px] sm:text-xs text-[#9BA3B4] leading-relaxed">
                       <li className="flex gap-2.5">
                         <span className="font-mono text-[#6B7280]">1.</span>
                         <span>Join the same Wi-Fi network and <button onClick={() => { setQrType('web'); setQrModalOpen(true); }} className="text-[#6DA2FF] hover:underline font-medium">scan the QR code</button> to open the web drive explorer.</span>
@@ -1692,23 +1685,23 @@ const { useState, useEffect, useRef } = React;
 
                 {/* Active Connected Sessions */}
                 {status?.activeClients && status.activeClients.length > 0 && (
-                  <section className="p-6 rounded-2xl panel-surface">
-                    <h3 className="text-sm font-semibold text-[#F4F5F7] mb-4">Active FTP sessions</h3>
+                  <section className="p-5 sm:p-6 rounded-2xl panel-surface">
+                    <h3 className="text-base sm:text-sm font-semibold text-[#F4F5F7] mb-4">Active FTP sessions</h3>
                     <div className="divide-y divide-[#1E222D]">
                       {status.activeClients.map((client, idx) => (
                         <div key={idx} className="py-3 flex items-center justify-between gap-4">
                           <div className="flex items-center gap-3">
-                            <span className="w-7 h-7 rounded-lg recessed-well flex items-center justify-center font-mono text-xs text-[#9BA3B4]">
+                            <span className="w-8 h-8 sm:w-7 sm:h-7 rounded-lg recessed-well flex items-center justify-center font-mono text-sm sm:text-xs text-[#9BA3B4]">
                               {idx + 1}
                             </span>
                             <div>
-                              <div className="font-mono text-xs sm:text-sm text-[#F4F5F7]">{client.remoteAddress}</div>
-                              <div className="text-xs text-[#7F8799]">
+                              <div className="font-mono text-sm text-[#F4F5F7]">{client.remoteAddress}</div>
+                              <div className="text-[13px] sm:text-xs text-[#7F8799]">
                                 User {client.user} · Path {client.currentDir || '/'}
                               </div>
                             </div>
                           </div>
-                          <span className="text-xs px-2.5 py-1 rounded-full bay-surface text-[#28D17C] font-medium">
+                          <span className="text-[13px] sm:text-xs px-3 py-1 rounded-full bay-surface text-[#28D17C] font-medium">
                             Connected
                           </span>
                         </div>
@@ -1719,13 +1712,13 @@ const { useState, useEffect, useRef } = React;
 
                 {/* Nearby MatrixWifi Devices (Mobile-to-Mobile NSD Discovery) */}
                 {peers && peers.length > 0 && (
-                  <section className="p-6 rounded-2xl panel-surface">
+                  <section className="p-5 sm:p-6 rounded-2xl panel-surface">
                     <div className="flex items-center justify-between mb-4">
                       <div>
-                        <h3 className="text-sm font-semibold text-[#F4F5F7]">Nearby MatrixWifi phones</h3>
-                        <p className="text-xs text-[#7F8799]">Discovered automatically on your Wi-Fi or hotspot</p>
+                        <h3 className="text-base sm:text-sm font-semibold text-[#F4F5F7]">Nearby MatrixWifi phones</h3>
+                        <p className="text-sm sm:text-xs text-[#7F8799]">Discovered automatically on your Wi-Fi or hotspot</p>
                       </div>
-                      <span className="text-xs font-mono text-[#28D17C] px-2.5 py-1 rounded-lg recessed-well">
+                      <span className="text-sm sm:text-xs font-mono text-[#28D17C] px-2.5 py-1 rounded-lg recessed-well">
                         {peers.length} found
                       </span>
                     </div>
@@ -1733,19 +1726,19 @@ const { useState, useEffect, useRef } = React;
                       {peers.map((peer, idx) => (
                         <div key={idx} className="p-4 rounded-xl bay-surface flex items-center justify-between gap-3">
                           <div className="flex items-center gap-3 min-w-0">
-                            <div className="w-9 h-9 rounded-lg recessed-well flex items-center justify-center text-[#4D8EFF] flex-shrink-0">
-                              <Icons.Phone className="w-4 h-4" />
+                            <div className="w-10 h-10 sm:w-9 sm:h-9 rounded-lg recessed-well flex items-center justify-center text-[#4D8EFF] flex-shrink-0">
+                              <Icons.Phone className="w-5 h-5 sm:w-4 sm:h-4" />
                             </div>
                             <div className="min-w-0">
-                              <div className="text-sm font-semibold text-[#F4F5F7] truncate">{peer.name}</div>
-                              <div className="text-xs font-mono text-[#7F8799] truncate">{peer.host}:{peer.port}</div>
+                              <div className="text-[15px] sm:text-sm font-semibold text-[#F4F5F7] truncate">{peer.name}</div>
+                              <div className="text-[13px] sm:text-xs font-mono text-[#7F8799] truncate">{peer.host}:{peer.port}</div>
                             </div>
                           </div>
                           <a
                             href={peer.webUrl}
                             target="_blank"
                             rel="noreferrer"
-                            className="px-3 py-1.5 rounded-lg bg-[#4D8EFF] hover:bg-[#629BFF] text-xs font-semibold text-white whitespace-nowrap transition-colors"
+                            className="px-3.5 py-2 sm:px-3 sm:py-1.5 rounded-lg bg-[#4D8EFF] hover:bg-[#629BFF] text-sm sm:text-xs font-semibold text-white whitespace-nowrap transition-colors"
                           >
                             Open phone
                           </a>
@@ -1781,13 +1774,13 @@ const { useState, useEffect, useRef } = React;
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     onClick={() => fetchFiles('DRIVES')}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-medium flex items-center gap-2 transition-colors whitespace-nowrap ${
+                    className={`px-3.5 py-2 sm:px-3 sm:py-1.5 rounded-xl text-sm sm:text-xs font-medium flex items-center gap-2 transition-colors whitespace-nowrap ${
                       currentPath === 'DRIVES'
                         ? 'bg-[#F4F5F7] text-[#090A0D] font-semibold'
                         : 'bay-surface text-[#9BA3B4] hover:text-[#F4F5F7]'
                     }`}
                   >
-                    <Icons.Drive className="w-3.5 h-3.5" />
+                    <Icons.Drive className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
                     <span>All drives</span>
                   </button>
 
@@ -1795,7 +1788,7 @@ const { useState, useEffect, useRef } = React;
                     <button
                       key={i}
                       onClick={() => fetchFiles(d.path)}
-                      className={`px-3 py-1.5 rounded-xl text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                      className={`px-3.5 py-2 sm:px-3 sm:py-1.5 rounded-xl text-sm sm:text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap ${
                         (currentPath.startsWith(d.path) || currentPath.startsWith(d.name))
                           ? 'bg-[#4D8EFF]/15 text-[#6DA2FF] border border-[#4D8EFF]/40'
                           : 'bay-surface text-[#9BA3B4] hover:text-[#F4F5F7]'
@@ -1812,7 +1805,7 @@ const { useState, useEffect, useRef } = React;
                     <button
                       key={i}
                       onClick={() => fetchFiles(s.path)}
-                      className={`px-3 py-1.5 rounded-xl text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                      className={`px-3.5 py-2 sm:px-3 sm:py-1.5 rounded-xl text-sm sm:text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap ${
                         currentPath === s.path
                           ? 'bg-[#4D8EFF]/15 text-[#6DA2FF] border border-[#4D8EFF]/40'
                           : 'bay-surface text-[#8E95A5] hover:text-[#F4F5F7]'
@@ -1826,7 +1819,7 @@ const { useState, useEffect, useRef } = React;
 
                 {/* Location Breadcrumb & Action Bar */}
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-2xl panel-surface">
-                  <div className="flex items-center gap-1 text-xs overflow-x-auto custom-scrollbar py-0.5 min-w-0">
+                  <div className="flex items-center gap-1 text-sm sm:text-xs overflow-x-auto custom-scrollbar py-0.5 min-w-0">
                     <span className="text-[#6B7280] font-medium mr-1.5 flex-shrink-0">Location</span>
                     <button
                       onClick={() => fetchFiles('DRIVES')}
@@ -1863,18 +1856,18 @@ const { useState, useEffect, useRef } = React;
                     })}
                   </div>
 
-                  <div className="flex items-center gap-2 flex-shrink-0">
+                  <div className="flex flex-wrap items-center gap-2 flex-shrink-0">
                     {currentPath && currentPath !== 'DRIVES' && (
                       <button
                         onClick={() => setAsFtpRoot(currentPath)}
-                        className={`px-3 py-1.5 text-xs font-medium rounded-xl flex items-center gap-1.5 transition-colors ${
+                        className={`px-3.5 py-2 sm:px-3 sm:py-1.5 text-sm sm:text-xs font-medium rounded-xl flex items-center gap-1.5 transition-colors ${
                           activeFtpRoot === currentPath
                             ? 'bg-[#28D17C]/15 text-[#34DF8A] border border-[#28D17C]/40'
                             : 'bay-surface text-[#CBD2DF] hover:border-[#3A4154]'
                         }`}
                         title="Pin this folder as default FTP startup root"
                       >
-                        <Icons.Pin className="w-3.5 h-3.5" />
+                        <Icons.Pin className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
                         <span className="hidden sm:inline">{activeFtpRoot === currentPath ? 'Pinned root' : 'Pin folder'}</span>
                       </button>
                     )}
@@ -1883,22 +1876,22 @@ const { useState, useEffect, useRef } = React;
                       <div className="flex recessed-well p-0.5 rounded-xl">
                         <button
                           onClick={() => setViewMode('list')}
-                          className={`px-2.5 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1 transition-colors ${
+                          className={`px-3 py-1.5 text-sm sm:text-xs sm:px-2.5 rounded-lg font-medium flex items-center gap-1.5 transition-colors ${
                             viewMode === 'list' ? 'bay-surface text-[#F4F5F7]' : 'text-[#7F8799] hover:text-[#CBD2DF]'
                           }`}
                           title="List view"
                         >
-                          <Icons.List className="w-3.5 h-3.5" />
+                          <Icons.List className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
                           <span className="hidden md:inline">List</span>
                         </button>
                         <button
                           onClick={() => setViewMode('gallery')}
-                          className={`px-2.5 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1 transition-colors ${
+                          className={`px-3 py-1.5 text-sm sm:text-xs sm:px-2.5 rounded-lg font-medium flex items-center gap-1.5 transition-colors ${
                             viewMode === 'gallery' ? 'bay-surface text-[#F4F5F7]' : 'text-[#7F8799] hover:text-[#CBD2DF]'
                           }`}
                           title="Gallery thumbnail view"
                         >
-                          <Icons.Grid className="w-3.5 h-3.5" />
+                          <Icons.Grid className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
                           <span className="hidden md:inline">Gallery</span>
                         </button>
                       </div>
@@ -1906,15 +1899,15 @@ const { useState, useEffect, useRef } = React;
 
                     <button
                       onClick={() => fetchFiles(currentPath)}
-                      className="p-2 rounded-xl bay-surface hover:border-[#3A4154] text-[#9BA3B4] hover:text-[#F4F5F7] transition-colors"
+                      className="p-2.5 sm:p-2 rounded-xl bay-surface hover:border-[#3A4154] text-[#9BA3B4] hover:text-[#F4F5F7] transition-colors"
                       title="Refresh directory"
                     >
-                      <Icons.Refresh className="w-3.5 h-3.5" />
+                      <Icons.Refresh className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
                     </button>
 
                     {currentPath && currentPath !== 'DRIVES' ? (
-                      <label className={`px-3.5 py-1.5 bg-[#F4F5F7] hover:bg-white text-xs font-semibold rounded-xl text-[#090A0D] flex items-center gap-1.5 cursor-pointer transition-colors ${uploadState?.status === 'uploading' ? 'opacity-50 pointer-events-none' : ''}`}>
-                        <Icons.Upload className="w-3.5 h-3.5" />
+                      <label className={`px-4 py-2 sm:px-3.5 sm:py-1.5 bg-[#F4F5F7] hover:bg-white text-sm sm:text-xs font-semibold rounded-xl text-[#090A0D] flex items-center gap-1.5 cursor-pointer transition-colors ${uploadState?.status === 'uploading' ? 'opacity-50 pointer-events-none' : ''}`}>
+                        <Icons.Upload className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
                         <span>Upload files</span>
                         <input type="file" multiple onChange={handleFileUpload} className="hidden" />
                       </label>
@@ -1924,9 +1917,9 @@ const { useState, useEffect, useRef } = React;
                           const dl = shortcutsList.find(s => s.name === 'Downloads');
                           if (dl) fetchFiles(dl.path);
                         }}
-                        className="px-3.5 py-1.5 bg-[#4D8EFF] hover:bg-[#629BFF] text-xs font-semibold rounded-xl text-white flex items-center gap-1.5 transition-colors"
+                        className="px-4 py-2 sm:px-3.5 sm:py-1.5 bg-[#4D8EFF] hover:bg-[#629BFF] text-sm sm:text-xs font-semibold rounded-xl text-white flex items-center gap-1.5 transition-colors"
                       >
-                        <Icons.Download className="w-3.5 h-3.5" />
+                        <Icons.Download className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
                         <span>Open Downloads</span>
                       </button>
                     )}
@@ -2033,13 +2026,13 @@ const { useState, useEffect, useRef } = React;
                 <div className="rounded-2xl panel-surface overflow-hidden">
                   {/* Drive Bay Grid when at Root */}
                   {isDrivesView && drivesList.length > 0 && (
-                    <div className="p-5">
-                      <div className="flex items-center justify-between mb-4">
+                    <div className="p-4 sm:p-5">
+                      <div className="flex items-center justify-between mb-4 gap-2">
                         <div>
-                          <h3 className="text-sm font-semibold text-[#F4F5F7]">Mounted system drives</h3>
-                          <p className="text-xs text-[#7F8799]">Select any local volume to browse or upload files</p>
+                          <h3 className="text-base sm:text-sm font-semibold text-[#F4F5F7]">Mounted system drives</h3>
+                          <p className="text-sm sm:text-xs text-[#7F8799]">Select any local volume to browse or upload files</p>
                         </div>
-                        <span className="text-xs font-mono text-[#7F8799] px-2.5 py-1 rounded-lg recessed-well">
+                        <span className="text-[13px] sm:text-xs font-mono text-[#7F8799] px-2.5 py-1 rounded-lg recessed-well flex-shrink-0">
                           {drivesList.length} available
                         </span>
                       </div>
@@ -2052,20 +2045,20 @@ const { useState, useEffect, useRef } = React;
                             className="p-4 rounded-xl bay-surface hover:border-[#4D8EFF]/60 text-left transition-colors flex items-center justify-between group"
                           >
                             <div className="flex items-center gap-3.5">
-                              <div className="w-10 h-10 rounded-xl recessed-well flex items-center justify-center text-[#4D8EFF] group-hover:text-[#6DA2FF] transition-colors">
+                              <div className="w-11 h-11 sm:w-10 sm:h-10 rounded-xl recessed-well flex items-center justify-center text-[#4D8EFF] group-hover:text-[#6DA2FF] transition-colors">
                                 <Icons.Drive className="w-5 h-5" />
                               </div>
                               <div>
-                                <div className="text-sm font-semibold text-[#F4F5F7] flex items-center gap-2">
+                                <div className="text-base sm:text-sm font-semibold text-[#F4F5F7] flex items-center gap-2">
                                   <span className="font-mono">{d.name}</span>
-                                  <span className="text-[11px] font-normal px-2 py-0.5 rounded bg-[#12141A] text-[#8E95A5] border border-[#232733]">
+                                  <span className="text-xs sm:text-[11px] font-normal px-2 py-0.5 rounded bg-[#12141A] text-[#8E95A5] border border-[#232733]">
                                     {d.name.startsWith('C') ? 'System' : 'Volume'}
                                   </span>
                                 </div>
-                                <div className="text-xs text-[#7F8799] mt-0.5">Open directory</div>
+                                <div className="text-sm sm:text-xs text-[#7F8799] mt-0.5">Open directory</div>
                               </div>
                             </div>
-                            <Icons.ChevronRight className="w-4 h-4 text-[#6B7280] group-hover:text-[#F4F5F7] group-hover:translate-x-0.5 transition-all" />
+                            <Icons.ChevronRight className="w-5 h-5 sm:w-4 sm:h-4 text-[#6B7280] group-hover:text-[#F4F5F7] group-hover:translate-x-0.5 transition-all" />
                           </motion.button>
                         ))}
                       </div>
@@ -2076,28 +2069,28 @@ const { useState, useEffect, useRef } = React;
                   {parentPath && (
                     <button
                       onClick={() => fetchFiles(parentPath)}
-                      className="w-full p-3.5 px-5 flex items-center gap-3 bg-[#101218] hover:bg-[#171A22] text-[#6DA2FF] text-xs font-medium border-b border-[#1E222D] transition-colors text-left"
+                      className="w-full p-3.5 px-4 sm:px-5 flex items-center gap-3 bg-[#101218] hover:bg-[#171A22] text-[#6DA2FF] text-[15px] sm:text-xs font-medium border-b border-[#1E222D] transition-colors text-left"
                     >
-                      <Icons.ArrowUp className="w-3.5 h-3.5" />
+                      <Icons.ArrowUp className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
                       <span className="font-mono">.. Parent folder</span>
                     </button>
                   )}
 
                   {/* Batch Multi-Select Bar */}
                   {!isDrivesView && !filesLoading && selectableFiles.length > 0 && (
-                    <div className="px-5 py-2.5 flex flex-wrap items-center justify-between gap-3 bg-[#0E1016] border-b border-[#1E222D]">
+                    <div className="px-4 sm:px-5 py-3 sm:py-2.5 flex flex-wrap items-center justify-between gap-3 bg-[#0E1016] border-b border-[#1E222D]">
                       <button
                         onClick={toggleSelectAll}
-                        className="flex items-center gap-2.5 text-xs font-medium text-[#CBD2DF] hover:text-white transition-colors"
+                        className="flex items-center gap-2.5 text-sm sm:text-xs font-medium text-[#CBD2DF] hover:text-white transition-colors"
                       >
-                        <span className={`w-4 h-4 rounded border flex items-center justify-center transition-colors ${
+                        <span className={`w-5 h-5 sm:w-4 sm:h-4 rounded border flex items-center justify-center transition-colors ${
                           selectedFiles.length === selectableFiles.length && selectableFiles.length > 0
                             ? 'bg-[#4D8EFF] border-[#4D8EFF] text-white'
                             : selectedFiles.length > 0
                               ? 'bg-[#4D8EFF]/30 border-[#4D8EFF] text-white'
                               : 'border-[#384052] bg-[#090A0D]'
                         }`}>
-                          {selectedFiles.length > 0 && <Icons.Check className="w-3 h-3" />}
+                          {selectedFiles.length > 0 && <Icons.Check className="w-3.5 h-3.5 sm:w-3 sm:h-3" />}
                         </span>
                         <span className="flex items-center gap-2 flex-wrap">
                           <span>
@@ -2106,7 +2099,7 @@ const { useState, useEffect, useRef } = React;
                               : `Select all files (${selectableFiles.length})`}
                           </span>
                           {selectedFiles.length > 0 && (
-                            <span className="font-mono text-[11px] px-2 py-0.5 rounded-md recessed-well text-[#6DA2FF] tabular-nums">
+                            <span className="font-mono text-[13px] sm:text-[11px] px-2 py-0.5 rounded-md recessed-well text-[#6DA2FF] tabular-nums">
                               {formatBytes(selectedFilesBytes)}
                             </span>
                           )}
@@ -2114,24 +2107,24 @@ const { useState, useEffect, useRef } = React;
                       </button>
 
                       {selectedFiles.length > 0 && (
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
                           <button
                             onClick={downloadSelectedFiles}
-                            className="px-3 py-1.5 rounded-lg bg-[#4D8EFF] hover:bg-[#629BFF] text-xs font-semibold text-white flex items-center gap-1.5 transition-colors"
+                            className="px-3.5 py-2 sm:px-3 sm:py-1.5 rounded-lg bg-[#4D8EFF] hover:bg-[#629BFF] text-sm sm:text-xs font-semibold text-white flex items-center gap-1.5 whitespace-nowrap transition-colors"
                           >
-                            <Icons.Download className="w-3.5 h-3.5" />
+                            <Icons.Download className="w-4 h-4 sm:w-3.5 sm:h-3.5 flex-shrink-0" />
                             <span>Download ({selectedFiles.length})</span>
                           </button>
                           <button
                             onClick={deleteSelectedFiles}
-                            className="px-3 py-1.5 rounded-lg bay-surface hover:border-[#EF4444]/50 text-xs font-medium text-[#F87171] flex items-center gap-1.5 transition-colors"
+                            className="px-3.5 py-2 sm:px-3 sm:py-1.5 rounded-lg bay-surface hover:border-[#EF4444]/50 text-sm sm:text-xs font-medium text-[#F87171] flex items-center gap-1.5 whitespace-nowrap transition-colors"
                           >
-                            <Icons.Trash className="w-3.5 h-3.5" />
+                            <Icons.Trash className="w-4 h-4 sm:w-3.5 sm:h-3.5 flex-shrink-0" />
                             <span>Delete</span>
                           </button>
                           <button
                             onClick={() => setSelectedFiles([])}
-                            className="px-2.5 py-1.5 rounded-lg text-xs text-[#8E95A5] hover:text-white transition-colors"
+                            className="px-2.5 py-2 sm:py-1.5 rounded-lg text-sm sm:text-xs text-[#8E95A5] hover:text-white whitespace-nowrap transition-colors"
                           >
                             Clear
                           </button>
@@ -2142,16 +2135,16 @@ const { useState, useEffect, useRef } = React;
 
                   {filesLoading ? (
                     <div className="p-14 text-center text-[#7F8799] flex flex-col items-center gap-3">
-                      <div className="w-5 h-5 border-2 border-[#4D8EFF] border-t-transparent rounded-full animate-spin" />
-                      <span className="text-xs">Reading directory...</span>
+                      <div className="w-6 h-6 sm:w-5 sm:h-5 border-2 border-[#4D8EFF] border-t-transparent rounded-full animate-spin" />
+                      <span className="text-sm sm:text-xs">Reading directory...</span>
                     </div>
                   ) : isDrivesView ? null : files.length === 0 ? (
                     <div className="p-14 text-center text-[#7F8799] flex flex-col items-center gap-2">
-                      <div className="w-10 h-10 rounded-xl bay-surface flex items-center justify-center text-[#6B7280] mb-1">
+                      <div className="w-11 h-11 sm:w-10 sm:h-10 rounded-xl bay-surface flex items-center justify-center text-[#6B7280] mb-1">
                         <Icons.Folder className="w-5 h-5" />
                       </div>
-                      <p className="text-sm font-medium text-[#CBD2DF]">This folder is empty</p>
-                      <p className="text-xs">Drag a file anywhere here or use Upload here to add items.</p>
+                      <p className="text-base sm:text-sm font-medium text-[#CBD2DF]">This folder is empty</p>
+                      <p className="text-sm sm:text-xs">Drag a file anywhere here or use Upload files to add items.</p>
                     </div>
                   ) : viewMode === 'gallery' ? (
                     <div className="p-4 sm:p-5 space-y-5">
@@ -2164,10 +2157,10 @@ const { useState, useEffect, useRef } = React;
                               onClick={() => fetchFiles(folder.path)}
                               className="p-3 rounded-xl bay-surface hover:border-[#4D8EFF]/60 flex items-center gap-3 text-left transition-colors"
                             >
-                              <div className="w-8 h-8 rounded-lg recessed-well flex items-center justify-center text-[#6DA2FF] flex-shrink-0">
+                              <div className="w-9 h-9 sm:w-8 sm:h-8 rounded-lg recessed-well flex items-center justify-center text-[#6DA2FF] flex-shrink-0">
                                 <Icons.Folder className="w-4 h-4" />
                               </div>
-                              <span className="text-xs sm:text-sm font-medium text-[#F4F5F7] truncate">{folder.name}</span>
+                              <span className="text-sm font-medium text-[#F4F5F7] truncate">{folder.name}</span>
                             </button>
                           ))}
                         </div>
@@ -2272,16 +2265,16 @@ const { useState, useEffect, useRef } = React;
                                 {/* Footer Info + Quick Download */}
                                 <div className="p-2.5 flex items-center justify-between gap-2 bg-[#14171F]">
                                   <div className="min-w-0">
-                                    <div className="text-xs font-medium text-[#E5E7EB] truncate">{file.name}</div>
-                                    <div className="text-[11px] font-mono text-[#7F8799] tabular-nums">{formatBytes(file.size)}</div>
+                                    <div className="text-sm sm:text-xs font-medium text-[#E5E7EB] truncate">{file.name}</div>
+                                    <div className="text-[13px] sm:text-[11px] font-mono text-[#7F8799] tabular-nums">{formatBytes(file.size)}</div>
                                   </div>
                                   <a
                                     href={`/api/download?file=${encodeURIComponent(file.path)}`}
                                     onClick={e => e.stopPropagation()}
-                                    className="p-1.5 rounded-lg recessed-well text-[#CBD2DF] hover:text-white flex-shrink-0"
+                                    className="p-2 sm:p-1.5 rounded-lg recessed-well text-[#CBD2DF] hover:text-white flex-shrink-0"
                                     title="Download"
                                   >
-                                    <Icons.Download className="w-3.5 h-3.5" />
+                                    <Icons.Download className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
                                   </a>
                                 </div>
                               </div>
@@ -2305,7 +2298,7 @@ const { useState, useEffect, useRef } = React;
                               toggleFileSelection(file.path);
                             }
                           }}
-                          className={`px-5 py-3.5 flex items-center justify-between gap-4 transition-colors cursor-pointer ${
+                          className={`px-4 sm:px-5 py-3.5 flex items-center justify-between gap-3 sm:gap-4 transition-colors cursor-pointer ${
                             isSelected
                               ? 'bg-[#4D8EFF]/10 hover:bg-[#4D8EFF]/15'
                               : file.isDirectory
@@ -2313,19 +2306,19 @@ const { useState, useEffect, useRef } = React;
                                 : 'hover:bg-[#151820]'
                           }`}
                         >
-                          <div className="flex items-center gap-3.5 min-w-0">
+                          <div className="flex items-center gap-3 sm:gap-3.5 min-w-0">
                             {!file.isDirectory && !file.isDrive ? (
                               <span
-                                className={`w-4 h-4 rounded border flex items-center justify-center flex-shrink-0 transition-colors ${
+                                className={`w-5 h-5 sm:w-4 sm:h-4 rounded border flex items-center justify-center flex-shrink-0 transition-colors ${
                                   isSelected
                                     ? 'bg-[#4D8EFF] border-[#4D8EFF] text-white'
                                     : 'border-[#384052] bg-[#0B0C10]'
                                 }`}
                               >
-                                {isSelected && <Icons.Check className="w-3 h-3" />}
+                                {isSelected && <Icons.Check className="w-3.5 h-3.5 sm:w-3 sm:h-3" />}
                               </span>
                             ) : (
-                              <span className="w-4 flex-shrink-0" />
+                              <span className="w-5 sm:w-4 flex-shrink-0" />
                             )}
 
                             {/* Thumbnail for Photos/Videos in List View */}
@@ -2333,7 +2326,7 @@ const { useState, useEffect, useRef } = React;
                               <button
                                 type="button"
                                 onClick={(e) => { e.stopPropagation(); openPreview(file); }}
-                                className="w-10 h-10 rounded-lg overflow-hidden recessed-well flex-shrink-0 border border-[#262B38] hover:border-[#4D8EFF] transition-colors"
+                                className="w-11 h-11 sm:w-10 sm:h-10 rounded-lg overflow-hidden recessed-well flex-shrink-0 border border-[#262B38] hover:border-[#4D8EFF] transition-colors"
                                 title="Click to preview photo"
                               >
                                 <img
@@ -2347,7 +2340,7 @@ const { useState, useEffect, useRef } = React;
                               <button
                                 type="button"
                                 onClick={(e) => { e.stopPropagation(); openPreview(file); }}
-                                className="w-10 h-10 rounded-lg overflow-hidden recessed-well flex-shrink-0 border border-[#262B38] hover:border-[#4D8EFF] relative flex items-center justify-center text-[#6DA2FF] transition-colors"
+                                className="w-11 h-11 sm:w-10 sm:h-10 rounded-lg overflow-hidden recessed-well flex-shrink-0 border border-[#262B38] hover:border-[#4D8EFF] relative flex items-center justify-center text-[#6DA2FF] transition-colors"
                                 title="Click to preview video"
                               >
                                 {status?.platform === 'android' ? (
@@ -2358,18 +2351,18 @@ const { useState, useEffect, useRef } = React;
                                 </span>
                               </button>
                             ) : (
-                              <div className={`w-10 h-10 rounded-lg recessed-well flex items-center justify-center flex-shrink-0 ${
+                              <div className={`w-11 h-11 sm:w-10 sm:h-10 rounded-lg recessed-well flex items-center justify-center flex-shrink-0 ${
                                 file.isDrive ? 'text-[#4D8EFF]' : file.isDirectory ? 'text-[#6DA2FF]' : 'text-[#8E95A5]'
                               }`}>
-                                {file.isDrive ? <Icons.Drive className="w-4 h-4" /> : file.isDirectory ? <Icons.Folder className="w-4 h-4" /> : <Icons.File className="w-4 h-4" />}
+                                {file.isDrive ? <Icons.Drive className="w-5 h-5 sm:w-4 sm:h-4" /> : file.isDirectory ? <Icons.Folder className="w-5 h-5 sm:w-4 sm:h-4" /> : <Icons.File className="w-5 h-5 sm:w-4 sm:h-4" />}
                               </div>
                             )}
 
                             <div className="min-w-0">
-                              <div className={`text-sm truncate ${file.isDirectory ? 'font-semibold text-[#F4F5F7]' : 'font-medium text-[#D1D6E0]'}`}>
+                              <div className={`text-[15px] sm:text-sm truncate ${file.isDirectory ? 'font-semibold text-[#F4F5F7]' : 'font-medium text-[#D1D6E0]'}`}>
                                 {file.name}
                               </div>
-                              <div className="text-xs text-[#6B7280] font-mono tabular-nums mt-0.5">
+                              <div className="text-[13px] sm:text-xs text-[#6B7280] font-mono tabular-nums mt-0.5">
                                 {file.isDirectory ? (file.isDrive ? 'Local drive' : 'Folder') : formatBytes(file.size)}
                                 {file.mtime && ` · ${new Date(file.mtime).toLocaleDateString()}`}
                               </div>
@@ -2380,7 +2373,7 @@ const { useState, useEffect, useRef } = React;
                             {!file.isDirectory && kind !== 'other' && (
                               <button
                                 onClick={() => openPreview(file)}
-                                className="p-2 rounded-lg bay-surface hover:border-[#4D8EFF]/60 text-[#CBD2DF] hover:text-[#6DA2FF] transition-colors"
+                                className="p-2.5 sm:p-2 rounded-lg bay-surface hover:border-[#4D8EFF]/60 text-[#CBD2DF] hover:text-[#6DA2FF] transition-colors"
                                 title="Preview media"
                               >
                                 <Icons.Eye className="w-4 h-4" />
@@ -2389,7 +2382,7 @@ const { useState, useEffect, useRef } = React;
                             {!file.isDirectory && (
                               <a
                                 href={`/api/download?file=${encodeURIComponent(file.path)}`}
-                                className="p-2 rounded-lg bay-surface hover:border-[#3A4154] text-[#CBD2DF] hover:text-white transition-colors"
+                                className="p-2.5 sm:p-2 rounded-lg bay-surface hover:border-[#3A4154] text-[#CBD2DF] hover:text-white transition-colors"
                                 title="Download file"
                               >
                                 <Icons.Download className="w-4 h-4" />
@@ -2398,7 +2391,7 @@ const { useState, useEffect, useRef } = React;
                             {!file.isDrive && (
                               <button
                                 onClick={() => deleteFile(file.path, file.name)}
-                                className="p-2 rounded-lg bay-surface hover:border-[#EF4444]/40 text-[#8E95A5] hover:text-[#F87171] transition-colors"
+                                className="p-2.5 sm:p-2 rounded-lg bay-surface hover:border-[#EF4444]/40 text-[#8E95A5] hover:text-[#F87171] transition-colors"
                                 title="Delete item"
                               >
                                 <Icons.Trash className="w-4 h-4" />
@@ -2418,19 +2411,19 @@ const { useState, useEffect, useRef } = React;
             {activeTab === 'client' && (
               <div className="space-y-5">
                 {/* Connection Bar & Saved Profiles */}
-                <section className="p-5 sm:p-6 rounded-3xl panel-surface space-y-4">
+                <section className="p-4 sm:p-6 rounded-3xl panel-surface space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
-                      <div className="flex items-center gap-2.5">
-                        <h2 className="text-base sm:text-lg font-bold text-[#F4F5F7]">Remote FTP &amp; FTPS Client</h2>
-                        <span className={`text-[11px] px-2.5 py-0.5 rounded-full font-medium bay-surface flex items-center gap-1.5 ${
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        <h2 className="text-xl sm:text-lg font-bold text-[#F4F5F7]">Remote FTP &amp; FTPS Client</h2>
+                        <span className={`text-[13px] sm:text-[11px] px-2.5 py-0.5 rounded-full font-medium bay-surface flex items-center gap-1.5 ${
                           clientStatus.connected ? 'text-[#34DF8A]' : 'text-[#8E95A5]'
                         }`}>
-                          <span className={`w-1.5 h-1.5 rounded-full ${clientStatus.connected ? 'bg-[#28D17C]' : 'bg-[#6B7280]'}`} />
+                          <span className={`w-2 h-2 sm:w-1.5 sm:h-1.5 rounded-full ${clientStatus.connected ? 'bg-[#28D17C]' : 'bg-[#6B7280]'}`} />
                           <span>{clientStatus.connected ? `Connected to ${clientStatus.host}:${clientStatus.port}` : 'Disconnected'}</span>
                         </span>
                       </div>
-                      <p className="text-xs text-[#7F8799] mt-0.5">
+                      <p className="text-[15px] sm:text-xs text-[#9BA3B4] sm:text-[#7F8799] mt-1 sm:mt-0.5 leading-relaxed">
                         Connect outward to another phone, laptop, NAS, or FTPS server with dual-pane transfers.
                       </p>
                     </div>
@@ -2443,9 +2436,9 @@ const { useState, useEffect, useRef } = React;
                           setQrScanError('');
                           setQrScanOpen(true);
                         }}
-                        className="px-3.5 py-1.5 rounded-xl bg-[#4D8EFF] hover:bg-[#629BFF] text-xs font-semibold text-white flex items-center gap-1.5 shadow-sm transition-colors"
+                        className="px-4 py-2 sm:px-3.5 sm:py-1.5 rounded-xl bg-[#4D8EFF] hover:bg-[#629BFF] text-sm sm:text-xs font-semibold text-white flex items-center gap-1.5 shadow-sm transition-colors"
                       >
-                        <Icons.QrCode className="w-3.5 h-3.5" />
+                        <Icons.QrCode className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
                         <span>Scan QR</span>
                       </motion.button>
                       <button
@@ -2455,7 +2448,7 @@ const { useState, useEffect, useRef } = React;
                           setClientForm(cfg);
                           connectFtpClient(cfg);
                         }}
-                        className="px-3 py-1.5 rounded-xl bay-surface hover:border-[#4D8EFF]/60 text-xs font-medium text-[#CBD2DF] hover:text-white transition-colors"
+                        className="px-3.5 py-2 sm:px-3 sm:py-1.5 rounded-xl bay-surface hover:border-[#4D8EFF]/60 text-sm sm:text-xs font-medium text-[#CBD2DF] hover:text-white transition-colors"
                       >
                         Quick connect localhost
                       </button>
@@ -2463,7 +2456,7 @@ const { useState, useEffect, useRef } = React;
                         <button
                           type="button"
                           onClick={disconnectFtpClient}
-                          className="px-3 py-1.5 rounded-xl bg-[#EF4444]/15 border border-[#EF4444]/30 text-xs font-semibold text-[#F87171] hover:bg-[#EF4444]/25 transition-colors"
+                          className="px-3.5 py-2 sm:px-3 sm:py-1.5 rounded-xl bg-[#EF4444]/15 border border-[#EF4444]/30 text-sm sm:text-xs font-semibold text-[#F87171] hover:bg-[#EF4444]/25 transition-colors"
                         >
                           Disconnect
                         </button>
@@ -2515,39 +2508,39 @@ const { useState, useEffect, useRef } = React;
                   )}
 
                   {/* Connection Inputs */}
-                  <div className="grid grid-cols-2 sm:grid-cols-6 lg:grid-cols-12 gap-2.5 items-end">
+                  <div className="grid grid-cols-2 sm:grid-cols-6 lg:grid-cols-12 gap-3 sm:gap-2.5 items-end">
                     <div className="col-span-1 sm:col-span-2 lg:col-span-2">
-                      <label className="block text-[11px] font-medium text-[#8E95A5] mb-1">Protocol</label>
+                      <label className="block text-sm sm:text-[11px] font-medium text-[#8E95A5] mb-1">Protocol</label>
                       <select
                         value={clientForm.protocol}
                         onChange={(e) => setClientForm({ ...clientForm, protocol: e.target.value })}
-                        className="w-full recessed-well rounded-xl px-3 py-2 text-xs text-[#F4F5F7] focus:outline-none focus:border-[#4D8EFF]"
+                        className="w-full recessed-well rounded-xl px-3 py-2.5 sm:py-2 text-[15px] sm:text-xs text-[#F4F5F7] focus:outline-none focus:border-[#4D8EFF]"
                       >
                         <option value="ftp" className="bg-[#12141A]">FTP (Standard)</option>
                         <option value="ftps" className="bg-[#12141A]">FTPS (TLS)</option>
                       </select>
                     </div>
                     <div className="col-span-1 sm:col-span-2 lg:col-span-3">
-                      <label className="block text-[11px] font-medium text-[#8E95A5] mb-1">Host IP</label>
+                      <label className="block text-sm sm:text-[11px] font-medium text-[#8E95A5] mb-1">Host IP</label>
                       <input
                         type="text"
                         placeholder="192.168.43.1"
                         value={clientForm.host}
                         onChange={(e) => setClientForm({ ...clientForm, host: e.target.value })}
-                        className="w-full recessed-well rounded-xl px-3 py-2 text-xs font-mono text-[#F4F5F7] focus:outline-none focus:border-[#4D8EFF]"
+                        className="w-full recessed-well rounded-xl px-3 py-2.5 sm:py-2 text-[15px] sm:text-xs font-mono text-[#F4F5F7] focus:outline-none focus:border-[#4D8EFF]"
                       />
                     </div>
                     <div className="col-span-1 sm:col-span-2 lg:col-span-1">
-                      <label className="block text-[11px] font-medium text-[#8E95A5] mb-1">Port</label>
+                      <label className="block text-sm sm:text-[11px] font-medium text-[#8E95A5] mb-1">Port</label>
                       <input
                         type="number"
                         value={clientForm.port}
                         onChange={(e) => setClientForm({ ...clientForm, port: e.target.value })}
-                        className="w-full recessed-well rounded-xl px-3 py-2 text-xs font-mono text-[#F4F5F7] focus:outline-none focus:border-[#4D8EFF]"
+                        className="w-full recessed-well rounded-xl px-3 py-2.5 sm:py-2 text-[15px] sm:text-xs font-mono text-[#F4F5F7] focus:outline-none focus:border-[#4D8EFF]"
                       />
                     </div>
                     <div className="col-span-1 sm:col-span-2 lg:col-span-2">
-                      <label className="block text-[11px] font-medium text-[#8E95A5] mb-1">Username</label>
+                      <label className="block text-sm sm:text-[11px] font-medium text-[#8E95A5] mb-1">Username</label>
                       <input
                         type="text"
                         autoCapitalize="none"
@@ -2555,11 +2548,11 @@ const { useState, useEffect, useRef } = React;
                         spellCheck={false}
                         value={clientForm.user}
                         onChange={(e) => setClientForm({ ...clientForm, user: e.target.value })}
-                        className="w-full recessed-well rounded-xl px-3 py-2 text-xs text-[#F4F5F7] focus:outline-none focus:border-[#4D8EFF]"
+                        className="w-full recessed-well rounded-xl px-3 py-2.5 sm:py-2 text-[15px] sm:text-xs text-[#F4F5F7] focus:outline-none focus:border-[#4D8EFF]"
                       />
                     </div>
                     <div className="col-span-2 sm:col-span-2 lg:col-span-2">
-                      <label className="block text-[11px] font-medium text-[#8E95A5] mb-1">Password</label>
+                      <label className="block text-sm sm:text-[11px] font-medium text-[#8E95A5] mb-1">Password</label>
                       <div className="relative">
                         <input
                           type={showClientPass ? 'text' : 'password'}
@@ -2567,15 +2560,15 @@ const { useState, useEffect, useRef } = React;
                           autoComplete="off"
                           value={clientForm.password}
                           onChange={(e) => setClientForm({ ...clientForm, password: e.target.value })}
-                          className="w-full recessed-well rounded-xl pl-3 pr-8 py-2 text-xs text-[#F4F5F7] focus:outline-none focus:border-[#4D8EFF]"
+                          className="w-full recessed-well rounded-xl pl-3 pr-9 py-2.5 sm:py-2 text-[15px] sm:text-xs text-[#F4F5F7] focus:outline-none focus:border-[#4D8EFF]"
                         />
                         <button
                           type="button"
                           onClick={() => setShowClientPass(p => !p)}
-                          className="absolute right-2 top-1/2 -translate-y-1/2 text-[#7F8799] hover:text-[#F4F5F7]"
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[#7F8799] hover:text-[#F4F5F7]"
                           title={showClientPass ? 'Hide password' : 'Show password'}
                         >
-                          <Icons.Eye className="w-3.5 h-3.5" />
+                          <Icons.Eye className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
                         </button>
                       </div>
                     </div>
@@ -2585,14 +2578,14 @@ const { useState, useEffect, useRef } = React;
                         type="button"
                         disabled={clientConnecting}
                         onClick={() => connectFtpClient()}
-                        className="flex-1 py-2 px-3 rounded-xl bg-[#F4F5F7] hover:bg-white text-xs font-semibold text-[#090A0D] transition-colors disabled:opacity-50"
+                        className="flex-1 py-2.5 sm:py-2 px-3 rounded-xl bg-[#F4F5F7] hover:bg-white text-[15px] sm:text-xs font-semibold text-[#090A0D] transition-colors disabled:opacity-50"
                       >
                         {clientConnecting ? 'Connecting...' : 'Connect'}
                       </motion.button>
                       <button
                         type="button"
                         onClick={saveClientProfile}
-                        className="px-3 py-2 rounded-xl bay-surface hover:border-[#4D8EFF]/60 text-xs font-medium text-[#CBD2DF] hover:text-white transition-colors"
+                        className="px-4 py-2.5 sm:px-3 sm:py-2 rounded-xl bay-surface hover:border-[#4D8EFF]/60 text-[15px] sm:text-xs font-medium text-[#CBD2DF] hover:text-white transition-colors"
                         title="Save server profile locally"
                       >
                         Save
@@ -2641,8 +2634,8 @@ const { useState, useEffect, useRef } = React;
 
                 {/* Mobile Pane Switcher */}
                 <div className="flex items-center justify-between gap-2 lg:hidden">
-                  <span className="text-xs text-[#7F8799]">Workspace view</span>
-                  <div className="flex recessed-well p-1 rounded-xl text-xs">
+                  <span className="text-sm font-medium text-[#8E95A5]">Workspace view</span>
+                  <div className="flex recessed-well p-1 rounded-xl text-sm">
                     {[
                       { id: 'remote', label: 'Remote' },
                       { id: 'local', label: 'Local' },
@@ -2651,7 +2644,7 @@ const { useState, useEffect, useRef } = React;
                       <button
                         key={m.id}
                         onClick={() => setClientPaneView(m.id)}
-                        className={`px-3 py-1 rounded-lg font-medium transition-colors ${
+                        className={`px-3.5 py-1.5 rounded-lg font-medium transition-colors ${
                           clientPaneView === m.id ? 'bay-surface text-[#F4F5F7]' : 'text-[#7F8799]'
                         }`}
                       >
@@ -2668,34 +2661,34 @@ const { useState, useEffect, useRef } = React;
                     <section className="rounded-2xl panel-surface overflow-hidden flex flex-col">
                       <div className="p-4 border-b border-[#1E222D] flex flex-wrap items-center justify-between gap-2 bg-[#101218]">
                         <div className="min-w-0">
-                          <div className="text-xs font-semibold text-[#F4F5F7] flex items-center gap-2">
-                            <Icons.Laptop className="w-3.5 h-3.5 text-[#28D17C]" />
+                          <div className="text-sm sm:text-xs font-semibold text-[#F4F5F7] flex items-center gap-2">
+                            <Icons.Laptop className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-[#28D17C]" />
                             <span>Local device</span>
                           </div>
-                          <div className="text-[11px] font-mono text-[#7F8799] truncate max-w-xs mt-0.5">
+                          <div className="text-[13px] sm:text-[11px] font-mono text-[#7F8799] truncate max-w-xs mt-0.5">
                             {clientLocalDir}
                           </div>
                         </div>
                         <div className="flex items-center gap-1.5">
                           <button
                             onClick={() => fetchClientLocalFiles('DRIVES')}
-                            className="px-2.5 py-1 rounded-lg bay-surface text-[11px] text-[#CBD2DF] hover:text-white"
+                            className="px-3 py-1.5 sm:px-2.5 sm:py-1 rounded-lg bay-surface text-[13px] sm:text-[11px] text-[#CBD2DF] hover:text-white"
                           >
                             Drives
                           </button>
                           <button
                             onClick={() => fetchClientLocalFiles(clientLocalDir)}
-                            className="p-1.5 rounded-lg bay-surface text-[#9BA3B4] hover:text-white"
+                            className="p-2 sm:p-1.5 rounded-lg bay-surface text-[#9BA3B4] hover:text-white"
                             title="Refresh local pane"
                           >
-                            <Icons.Refresh className="w-3.5 h-3.5" />
+                            <Icons.Refresh className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
                           </button>
                         </div>
                       </div>
 
                       {/* Local Batch Selection & Upload Action Bar */}
                       {(clientLocalSelectable.length > 0 || clientLocalSelected.length > 0) && (
-                        <div className={`px-4 py-2 border-b border-[#1E222D] flex flex-wrap items-center justify-between gap-2 ${
+                        <div className={`px-4 py-2.5 sm:py-2 border-b border-[#1E222D] flex flex-wrap items-center justify-between gap-2 ${
                           clientLocalSelected.length > 0 ? 'bg-[#4D8EFF]/10' : 'bg-[#0E1016]'
                         }`}>
                           <button
@@ -2707,16 +2700,16 @@ const { useState, useEffect, useRef } = React;
                                 setClientLocalSelected(clientLocalSelectable.map(f => f.path));
                               }
                             }}
-                            className="flex items-center gap-2 text-xs font-medium text-[#F4F5F7] hover:text-white"
+                            className="flex items-center gap-2 text-sm sm:text-xs font-medium text-[#F4F5F7] hover:text-white"
                           >
-                            <span className={`w-4 h-4 rounded border flex items-center justify-center transition-colors ${
+                            <span className={`w-5 h-5 sm:w-4 sm:h-4 rounded border flex items-center justify-center transition-colors ${
                               clientLocalSelectable.length > 0 && clientLocalSelected.length === clientLocalSelectable.length
                                 ? 'bg-[#4D8EFF] border-[#4D8EFF] text-white'
                                 : clientLocalSelected.length > 0
                                   ? 'bg-[#4D8EFF]/30 border-[#4D8EFF] text-white'
                                   : 'border-[#384052] bg-[#090A0D]'
                             }`}>
-                              {clientLocalSelected.length > 0 && <Icons.Check className="w-3 h-3" />}
+                              {clientLocalSelected.length > 0 && <Icons.Check className="w-3.5 h-3.5 sm:w-3 sm:h-3" />}
                             </span>
                             <span>
                               {clientLocalSelected.length > 0
@@ -2724,7 +2717,7 @@ const { useState, useEffect, useRef } = React;
                                 : `Select all (${clientLocalSelectable.length})`}
                             </span>
                             {clientLocalSelected.length > 0 && (
-                              <span className="font-mono text-[11px] px-2 py-0.5 rounded-md recessed-well text-[#6DA2FF] tabular-nums">
+                              <span className="font-mono text-[13px] sm:text-[11px] px-2 py-0.5 rounded-md recessed-well text-[#6DA2FF] tabular-nums">
                                 {formatBytes(clientLocalSelectedBytes)}
                               </span>
                             )}
@@ -2734,14 +2727,14 @@ const { useState, useEffect, useRef } = React;
                               <button
                                 disabled={clientTransferBusy || !clientStatus.connected}
                                 onClick={() => transferSelectedClientFiles('upload')}
-                                className="px-3 py-1 rounded-lg bg-[#4D8EFF] hover:bg-[#629BFF] disabled:opacity-50 text-xs font-semibold text-white flex items-center gap-1.5"
+                                className="px-3.5 py-1.5 sm:px-3 sm:py-1 rounded-lg bg-[#4D8EFF] hover:bg-[#629BFF] disabled:opacity-50 text-sm sm:text-xs font-semibold text-white flex items-center gap-1.5 whitespace-nowrap"
                               >
-                                <Icons.Upload className="w-3.5 h-3.5" />
+                                <Icons.Upload className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
                                 <span>Upload to remote</span>
                               </button>
                               <button
                                 onClick={() => setClientLocalSelected([])}
-                                className="text-xs text-[#9BA3B4] hover:text-white px-2"
+                                className="text-sm sm:text-xs text-[#9BA3B4] hover:text-white px-2"
                               >
                                 Clear
                               </button>
@@ -2753,18 +2746,18 @@ const { useState, useEffect, useRef } = React;
                       {clientLocalParent && (
                         <button
                           onClick={() => fetchClientLocalFiles(clientLocalParent)}
-                          className="px-4 py-2.5 flex items-center gap-2 text-xs font-mono text-[#6DA2FF] hover:bg-[#171A22] border-b border-[#1E222D] text-left"
+                          className="px-4 py-3 sm:py-2.5 flex items-center gap-2 text-sm sm:text-xs font-mono text-[#6DA2FF] hover:bg-[#171A22] border-b border-[#1E222D] text-left"
                         >
-                          <Icons.ArrowUp className="w-3.5 h-3.5" />
+                          <Icons.ArrowUp className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
                           <span>.. Parent folder</span>
                         </button>
                       )}
 
                       <div className="divide-y divide-[#1A1D26] max-h-[26rem] overflow-y-auto custom-scrollbar flex-1">
                         {clientLocalLoading ? (
-                          <div className="p-10 text-center text-xs text-[#7F8799]">Loading local files...</div>
+                          <div className="p-10 text-center text-sm sm:text-xs text-[#7F8799]">Loading local files...</div>
                         ) : clientLocalFiles.length === 0 ? (
-                          <div className="p-10 text-center text-xs text-[#7F8799]">Empty folder</div>
+                          <div className="p-10 text-center text-sm sm:text-xs text-[#7F8799]">Empty folder</div>
                         ) : (
                           clientLocalFiles.map((file, idx) => {
                             const selected = !file.isDirectory && clientLocalSelected.includes(file.path);
@@ -2780,26 +2773,26 @@ const { useState, useEffect, useRef } = React;
                                     );
                                   }
                                 }}
-                                className={`px-4 py-2.5 flex items-center justify-between gap-3 cursor-pointer transition-colors ${
+                                className={`px-4 py-3 sm:py-2.5 flex items-center justify-between gap-3 cursor-pointer transition-colors ${
                                   selected ? 'bg-[#4D8EFF]/10' : 'hover:bg-[#171A22]'
                                 }`}
                               >
-                                <div className="flex items-center gap-2.5 min-w-0">
+                                <div className="flex items-center gap-3 sm:gap-2.5 min-w-0">
                                   {!file.isDirectory && !file.isDrive ? (
-                                    <span className={`w-4 h-4 rounded border flex items-center justify-center flex-shrink-0 ${
+                                    <span className={`w-5 h-5 sm:w-4 sm:h-4 rounded border flex items-center justify-center flex-shrink-0 ${
                                       selected ? 'bg-[#4D8EFF] border-[#4D8EFF] text-white' : 'border-[#384052] bg-[#0B0C10]'
                                     }`}>
-                                      {selected && <Icons.Check className="w-3 h-3" />}
+                                      {selected && <Icons.Check className="w-3.5 h-3.5 sm:w-3 sm:h-3" />}
                                     </span>
                                   ) : (
-                                    <span className="w-4 flex-shrink-0" />
+                                    <span className="w-5 sm:w-4 flex-shrink-0" />
                                   )}
                                   <span className="text-[#6DA2FF] flex-shrink-0">
                                     {file.isDrive ? <Icons.Drive className="w-4 h-4" /> : file.isDirectory ? <Icons.Folder className="w-4 h-4" /> : <Icons.File className="w-4 h-4 text-[#8E95A5]" />}
                                   </span>
-                                  <span className="text-xs sm:text-sm text-[#E5E7EB] truncate">{file.name}</span>
+                                  <span className="text-[15px] sm:text-sm text-[#E5E7EB] truncate">{file.name}</span>
                                 </div>
-                                <span className="text-[11px] font-mono text-[#6B7280] tabular-nums flex-shrink-0">
+                                <span className="text-[13px] sm:text-[11px] font-mono text-[#6B7280] tabular-nums flex-shrink-0">
                                   {file.isDirectory ? 'Folder' : formatBytes(file.size)}
                                 </span>
                               </div>
@@ -2815,11 +2808,11 @@ const { useState, useEffect, useRef } = React;
                     <section className="rounded-2xl panel-surface overflow-hidden flex flex-col">
                       <div className="p-4 border-b border-[#1E222D] flex flex-wrap items-center justify-between gap-2 bg-[#101218]">
                         <div className="min-w-0">
-                          <div className="text-xs font-semibold text-[#F4F5F7] flex items-center gap-2">
-                            <Icons.Transceiver className="w-3.5 h-3.5 text-[#4D8EFF]" />
+                          <div className="text-sm sm:text-xs font-semibold text-[#F4F5F7] flex items-center gap-2">
+                            <Icons.Transceiver className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-[#4D8EFF]" />
                             <span>{clientStatus.connected ? `Remote (${clientStatus.host})` : 'Remote FTP server'}</span>
                           </div>
-                          <div className="text-[11px] font-mono text-[#6DA2FF] truncate max-w-xs mt-0.5">
+                          <div className="text-[13px] sm:text-[11px] font-mono text-[#6DA2FF] truncate max-w-xs mt-0.5">
                             {clientStatus.connected ? remoteDir : 'Not connected'}
                           </div>
                         </div>
@@ -2828,7 +2821,7 @@ const { useState, useEffect, useRef } = React;
                           <div className="flex items-center gap-1.5">
                             <button
                               onClick={() => setShowHiddenFiles(v => !v)}
-                              className={`px-2 py-1 rounded-lg text-[11px] transition-colors ${
+                              className={`px-2.5 py-1.5 sm:px-2 sm:py-1 rounded-lg text-[13px] sm:text-[11px] transition-colors ${
                                 showHiddenFiles ? 'bg-[#4D8EFF]/20 text-[#6DA2FF] border border-[#4D8EFF]/40' : 'bay-surface text-[#8E95A5] hover:text-white'
                               }`}
                               title="Toggle hidden dotfiles"
@@ -2837,17 +2830,17 @@ const { useState, useEffect, useRef } = React;
                             </button>
                             <button
                               onClick={createRemoteFolder}
-                              className="p-1.5 rounded-lg bay-surface text-[#9BA3B4] hover:text-white"
+                              className="p-2 sm:p-1.5 rounded-lg bay-surface text-[#9BA3B4] hover:text-white"
                               title="Create folder on remote server"
                             >
-                              <Icons.FolderPlus className="w-3.5 h-3.5" />
+                              <Icons.FolderPlus className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
                             </button>
                             <button
                               onClick={() => fetchRemoteFiles(remoteDir)}
-                              className="p-1.5 rounded-lg bay-surface text-[#9BA3B4] hover:text-white"
+                              className="p-2 sm:p-1.5 rounded-lg bay-surface text-[#9BA3B4] hover:text-white"
                               title="Refresh remote pane"
                             >
-                              <Icons.Refresh className="w-3.5 h-3.5" />
+                              <Icons.Refresh className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
                             </button>
                           </div>
                         )}
@@ -2855,7 +2848,7 @@ const { useState, useEffect, useRef } = React;
 
                       {/* Remote Batch Selection & Download Action Bar */}
                       {clientStatus.connected && (remoteSelectable.length > 0 || remoteSelected.length > 0) && (
-                        <div className={`px-4 py-2 border-b border-[#1E222D] flex flex-wrap items-center justify-between gap-2 ${
+                        <div className={`px-4 py-2.5 sm:py-2 border-b border-[#1E222D] flex flex-wrap items-center justify-between gap-2 ${
                           remoteSelected.length > 0 ? 'bg-[#28D17C]/10' : 'bg-[#0E1016]'
                         }`}>
                           <button
@@ -2867,16 +2860,16 @@ const { useState, useEffect, useRef } = React;
                                 setRemoteSelected(remoteSelectable.map(f => f.path));
                               }
                             }}
-                            className="flex items-center gap-2 text-xs font-medium text-[#F4F5F7] hover:text-white"
+                            className="flex items-center gap-2 text-sm sm:text-xs font-medium text-[#F4F5F7] hover:text-white"
                           >
-                            <span className={`w-4 h-4 rounded border flex items-center justify-center transition-colors ${
+                            <span className={`w-5 h-5 sm:w-4 sm:h-4 rounded border flex items-center justify-center transition-colors ${
                               remoteSelectable.length > 0 && remoteSelected.length === remoteSelectable.length
                                 ? 'bg-[#28D17C] border-[#28D17C] text-[#090A0D]'
                                 : remoteSelected.length > 0
                                   ? 'bg-[#28D17C]/30 border-[#28D17C] text-white'
                                   : 'border-[#384052] bg-[#090A0D]'
                             }`}>
-                              {remoteSelected.length > 0 && <Icons.Check className="w-3 h-3" />}
+                              {remoteSelected.length > 0 && <Icons.Check className="w-3.5 h-3.5 sm:w-3 sm:h-3" />}
                             </span>
                             <span>
                               {remoteSelected.length > 0
@@ -2884,7 +2877,7 @@ const { useState, useEffect, useRef } = React;
                                 : `Select all (${remoteSelectable.length})`}
                             </span>
                             {remoteSelected.length > 0 && (
-                              <span className="font-mono text-[11px] px-2 py-0.5 rounded-md recessed-well text-[#34DF8A] tabular-nums">
+                              <span className="font-mono text-[13px] sm:text-[11px] px-2 py-0.5 rounded-md recessed-well text-[#34DF8A] tabular-nums">
                                 {formatBytes(remoteSelectedBytes)}
                               </span>
                             )}
@@ -2894,14 +2887,14 @@ const { useState, useEffect, useRef } = React;
                               <button
                                 disabled={clientTransferBusy}
                                 onClick={() => transferSelectedClientFiles('download')}
-                                className="px-3 py-1 rounded-lg bg-[#28D17C] hover:bg-[#34DF8A] disabled:opacity-50 text-xs font-semibold text-[#090A0D] flex items-center gap-1.5"
+                                className="px-3.5 py-1.5 sm:px-3 sm:py-1 rounded-lg bg-[#28D17C] hover:bg-[#34DF8A] disabled:opacity-50 text-sm sm:text-xs font-semibold text-[#090A0D] flex items-center gap-1.5 whitespace-nowrap"
                               >
-                                <Icons.Download className="w-3.5 h-3.5" />
+                                <Icons.Download className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
                                 <span>Save to local</span>
                               </button>
                               <button
                                 onClick={() => setRemoteSelected([])}
-                                className="text-xs text-[#9BA3B4] hover:text-white px-2"
+                                className="text-sm sm:text-xs text-[#9BA3B4] hover:text-white px-2"
                               >
                                 Clear
                               </button>
@@ -2913,9 +2906,9 @@ const { useState, useEffect, useRef } = React;
                       {clientStatus.connected && remoteParent !== null && (
                         <button
                           onClick={() => fetchRemoteFiles(remoteParent || '/')}
-                          className="px-4 py-2.5 flex items-center gap-2 text-xs font-mono text-[#6DA2FF] hover:bg-[#171A22] border-b border-[#1E222D] text-left"
+                          className="px-4 py-3 sm:py-2.5 flex items-center gap-2 text-sm sm:text-xs font-mono text-[#6DA2FF] hover:bg-[#171A22] border-b border-[#1E222D] text-left"
                         >
-                          <Icons.ArrowUp className="w-3.5 h-3.5" />
+                          <Icons.ArrowUp className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
                           <span>.. Parent folder</span>
                         </button>
                       )}
@@ -2923,15 +2916,15 @@ const { useState, useEffect, useRef } = React;
                       <div className="divide-y divide-[#1A1D26] max-h-[26rem] overflow-y-auto custom-scrollbar flex-1">
                         {!clientStatus.connected ? (
                           <div className="p-10 text-center space-y-2">
-                            <p className="text-xs font-medium text-[#CBD2DF]">Enter host IP above and tap Connect</p>
-                            <p className="text-[11px] text-[#7F8799]">
+                            <p className="text-[15px] sm:text-xs font-medium text-[#CBD2DF]">Enter host IP above and tap Connect</p>
+                            <p className="text-sm sm:text-[11px] text-[#7F8799] leading-relaxed">
                               Supports standard FTP, FTPS (TLS), Android WiFi FTP servers, routers, and PCs.
                             </p>
                           </div>
                         ) : remoteLoading ? (
-                          <div className="p-10 text-center text-xs text-[#7F8799]">Listing remote directory...</div>
+                          <div className="p-10 text-center text-sm sm:text-xs text-[#7F8799]">Listing remote directory...</div>
                         ) : remoteFiles.filter(f => showHiddenFiles || !f.name.startsWith('.')).length === 0 ? (
-                          <div className="p-10 text-center text-xs text-[#7F8799]">Remote directory is empty</div>
+                          <div className="p-10 text-center text-sm sm:text-xs text-[#7F8799]">Remote directory is empty</div>
                         ) : (
                           remoteFiles
                             .filter(f => showHiddenFiles || !f.name.startsWith('.'))
@@ -2950,54 +2943,54 @@ const { useState, useEffect, useRef } = React;
                                       );
                                     }
                                   }}
-                                  className={`px-4 py-2.5 flex items-center justify-between gap-2 cursor-pointer transition-colors ${
+                                  className={`px-4 py-3 sm:py-2.5 flex items-center justify-between gap-2 cursor-pointer transition-colors ${
                                     selected ? 'bg-[#28D17C]/10' : 'hover:bg-[#171A22]'
                                   }`}
                                 >
-                                  <div className="flex items-center gap-2.5 min-w-0">
+                                  <div className="flex items-center gap-3 sm:gap-2.5 min-w-0">
                                     {!file.isDirectory ? (
-                                      <span className={`w-4 h-4 rounded border flex items-center justify-center flex-shrink-0 ${
+                                      <span className={`w-5 h-5 sm:w-4 sm:h-4 rounded border flex items-center justify-center flex-shrink-0 ${
                                         selected ? 'bg-[#28D17C] border-[#28D17C] text-[#090A0D]' : 'border-[#384052] bg-[#0B0C10]'
                                       }`}>
-                                        {selected && <Icons.Check className="w-3 h-3" />}
+                                        {selected && <Icons.Check className="w-3.5 h-3.5 sm:w-3 sm:h-3" />}
                                       </span>
                                     ) : (
-                                      <span className="w-4 flex-shrink-0" />
+                                      <span className="w-5 sm:w-4 flex-shrink-0" />
                                     )}
                                     <span className="text-[#6DA2FF] flex-shrink-0">
                                       {file.isDirectory ? <Icons.Folder className="w-4 h-4" /> : <Icons.File className="w-4 h-4 text-[#8E95A5]" />}
                                     </span>
                                     <div className="min-w-0">
-                                      <div className="text-xs sm:text-sm text-[#E5E7EB] truncate">{file.name}</div>
-                                      <div className="text-[11px] font-mono text-[#6B7280] tabular-nums">
+                                      <div className="text-[15px] sm:text-sm text-[#E5E7EB] truncate">{file.name}</div>
+                                      <div className="text-[13px] sm:text-[11px] font-mono text-[#6B7280] tabular-nums">
                                         {file.isDirectory ? file.permissions : `${formatBytes(file.size)} · ${file.dateStr}`}
                                       </div>
                                     </div>
                                   </div>
 
-                                  <div className="flex items-center gap-1 flex-shrink-0" onClick={e => e.stopPropagation()}>
+                                  <div className="flex items-center gap-1.5 sm:gap-1 flex-shrink-0" onClick={e => e.stopPropagation()}>
                                     {!file.isDirectory && kind !== 'other' && (
                                       <button
                                         onClick={() => setPreviewFile({ ...file, kind, isRemote: true })}
-                                        className="p-1.5 rounded-lg bay-surface text-[#CBD2DF] hover:text-[#6DA2FF]"
+                                        className="p-2 sm:p-1.5 rounded-lg bay-surface text-[#CBD2DF] hover:text-[#6DA2FF]"
                                         title="Preview remote media"
                                       >
-                                        <Icons.Eye className="w-3.5 h-3.5" />
+                                        <Icons.Eye className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
                                       </button>
                                     )}
                                     <button
                                       onClick={() => renameRemoteItem(file)}
-                                      className="p-1.5 rounded-lg bay-surface text-[#8E95A5] hover:text-white"
+                                      className="p-2 sm:p-1.5 rounded-lg bay-surface text-[#8E95A5] hover:text-white"
                                       title="Rename"
                                     >
-                                      <Icons.Edit className="w-3.5 h-3.5" />
+                                      <Icons.Edit className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
                                     </button>
                                     <button
                                       onClick={() => deleteRemoteItem(file)}
-                                      className="p-1.5 rounded-lg bay-surface text-[#8E95A5] hover:text-[#F87171]"
+                                      className="p-2 sm:p-1.5 rounded-lg bay-surface text-[#8E95A5] hover:text-[#F87171]"
                                       title="Delete"
                                     >
-                                      <Icons.Trash className="w-3.5 h-3.5" />
+                                      <Icons.Trash className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
                                     </button>
                                   </div>
                                 </div>
@@ -3014,19 +3007,19 @@ const { useState, useEffect, useRef } = React;
             {/* TAB 3: LIVE ACTIVITY LOGS */}
             {activeTab === 'logs' && (
               <div className="space-y-4">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2.5">
-                    <div className="w-8 h-8 rounded-xl bay-surface flex items-center justify-center text-[#4D8EFF]">
-                      <Icons.Terminal className="w-4 h-4" />
+                    <div className="w-10 h-10 sm:w-8 sm:h-8 rounded-xl bay-surface flex items-center justify-center text-[#4D8EFF]">
+                      <Icons.Terminal className="w-5 h-5 sm:w-4 sm:h-4" />
                     </div>
                     <div>
-                      <h3 className="text-sm font-semibold text-[#F4F5F7]">Protocol activity stream</h3>
-                      <p className="text-xs text-[#7F8799]">Live control and data commands across connected devices</p>
+                      <h3 className="text-base sm:text-sm font-semibold text-[#F4F5F7]">Protocol activity stream</h3>
+                      <p className="text-sm sm:text-xs text-[#7F8799]">Live control and data commands across connected devices</p>
                     </div>
                   </div>
                   <button
                     onClick={() => setLogs([])}
-                    className="px-3 py-1.5 rounded-xl bay-surface hover:border-[#3A4154] text-xs font-medium text-[#9BA3B4] hover:text-[#F4F5F7] transition-colors"
+                    className="px-3.5 py-2 sm:px-3 sm:py-1.5 rounded-xl bay-surface hover:border-[#3A4154] text-sm sm:text-xs font-medium text-[#9BA3B4] hover:text-[#F4F5F7] transition-colors flex-shrink-0"
                   >
                     Clear stream
                   </button>
@@ -3034,7 +3027,7 @@ const { useState, useEffect, useRef } = React;
 
                 <div
                   ref={logContainerRef}
-                  className="h-[26rem] rounded-2xl recessed-well p-4 font-mono text-xs overflow-y-auto custom-scrollbar space-y-1.5"
+                  className="h-[26rem] rounded-2xl recessed-well p-4 font-mono text-[13px] sm:text-xs overflow-y-auto custom-scrollbar space-y-2 sm:space-y-1.5"
                 >
                   {logs.length === 0 ? (
                     <div className="text-[#565D6D] py-8 text-center">Waiting for incoming FTP commands...</div>
@@ -3064,47 +3057,47 @@ const { useState, useEffect, useRef } = React;
 
             {/* TAB 4: CONFIGURATION */}
             {activeTab === 'settings' && (
-              <div className="max-w-2xl mx-auto p-6 sm:p-8 rounded-3xl panel-surface">
+              <div className="max-w-2xl mx-auto p-5 sm:p-8 rounded-3xl panel-surface">
                 <div className="mb-6">
-                  <h3 className="text-lg font-bold text-[#F4F5F7]">Server configuration</h3>
-                  <p className="text-xs text-[#7F8799] mt-1">Adjust port bindings, credentials, and transfer permissions.</p>
+                  <h3 className="text-xl sm:text-lg font-bold text-[#F4F5F7]">Server configuration</h3>
+                  <p className="text-[15px] sm:text-xs text-[#9BA3B4] sm:text-[#7F8799] mt-1">Adjust port bindings, credentials, and transfer permissions.</p>
                 </div>
                 <form onSubmit={saveSettings} className="space-y-5">
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
-                      <label className="block text-xs font-medium text-[#9BA3B4] mb-1.5">FTP port</label>
+                      <label className="block text-sm sm:text-xs font-medium text-[#9BA3B4] mb-1.5">FTP port</label>
                       <input
                         type="number"
                         value={settings.port}
                         onChange={(e) => setSettings({ ...settings, port: e.target.value })}
-                        className="w-full recessed-well rounded-xl px-3.5 py-2.5 text-sm font-mono text-[#F4F5F7] focus:outline-none focus:border-[#4D8EFF]"
+                        className="w-full recessed-well rounded-xl px-3.5 py-2.5 text-[15px] sm:text-sm font-mono text-[#F4F5F7] focus:outline-none focus:border-[#4D8EFF]"
                       />
-                      <p className="text-[11px] text-[#6B7280] mt-1.5">Ports above 1024 work without admin elevation.</p>
+                      <p className="text-[13px] sm:text-[11px] text-[#6B7280] mt-1.5">Ports above 1024 work without admin elevation.</p>
                     </div>
                     <div>
-                      <label className="block text-xs font-medium text-[#9BA3B4] mb-1.5">Default startup folder</label>
+                      <label className="block text-sm sm:text-xs font-medium text-[#9BA3B4] mb-1.5">Default startup folder</label>
                       <input
                         type="text"
                         value={settings.rootDir}
                         onChange={(e) => setSettings({ ...settings, rootDir: e.target.value })}
-                        className="w-full recessed-well rounded-xl px-3.5 py-2.5 text-sm font-mono text-[#F4F5F7] focus:outline-none focus:border-[#4D8EFF]"
+                        className="w-full recessed-well rounded-xl px-3.5 py-2.5 text-[15px] sm:text-sm font-mono text-[#F4F5F7] focus:outline-none focus:border-[#4D8EFF]"
                       />
-                      <p className="text-[11px] text-[#6B7280] mt-1.5">Fallback path when multi-drive mode is disabled.</p>
+                      <p className="text-[13px] sm:text-[11px] text-[#6B7280] mt-1.5">Fallback path when multi-drive mode is disabled.</p>
                     </div>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
-                      <label className="block text-xs font-medium text-[#9BA3B4] mb-1.5">Username</label>
+                      <label className="block text-sm sm:text-xs font-medium text-[#9BA3B4] mb-1.5">Username</label>
                       <input
                         type="text"
                         value={settings.user}
                         onChange={(e) => setSettings({ ...settings, user: e.target.value })}
-                        className="w-full recessed-well rounded-xl px-3.5 py-2.5 text-sm text-[#F4F5F7] focus:outline-none focus:border-[#4D8EFF]"
+                        className="w-full recessed-well rounded-xl px-3.5 py-2.5 text-[15px] sm:text-sm text-[#F4F5F7] focus:outline-none focus:border-[#4D8EFF]"
                       />
                     </div>
                     <div>
-                      <label className="block text-xs font-medium text-[#9BA3B4] mb-1.5">Password</label>
+                      <label className="block text-sm sm:text-xs font-medium text-[#9BA3B4] mb-1.5">Password</label>
                       <div className="relative">
                         <input
                           type={showPassword ? 'text' : 'password'}
@@ -3112,18 +3105,18 @@ const { useState, useEffect, useRef } = React;
                           value={settings.password}
                           onChange={(e) => setSettings({ ...settings, password: e.target.value })}
                           autoComplete="new-password"
-                          className="w-full recessed-well rounded-xl pl-3.5 pr-10 py-2.5 text-sm text-[#F4F5F7] focus:outline-none focus:border-[#4D8EFF]"
+                          className="w-full recessed-well rounded-xl pl-3.5 pr-10 py-2.5 text-[15px] sm:text-sm text-[#F4F5F7] focus:outline-none focus:border-[#4D8EFF]"
                         />
                         <button
                           type="button"
                           onClick={() => setShowPassword(p => !p)}
-                          className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-lg text-[#7F8799] hover:text-[#F4F5F7]"
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 sm:p-1 rounded-lg text-[#7F8799] hover:text-[#F4F5F7]"
                           title={showPassword ? 'Hide password' : 'Show password'}
                         >
                           <Icons.Eye className="w-4 h-4" />
                         </button>
                       </div>
-                      <p className="text-[11px] text-[#6B7280] mt-1.5">
+                      <p className="text-[13px] sm:text-[11px] text-[#6B7280] mt-1.5">
                         {status?.anonymous
                           ? 'Turn off "Allow anonymous login" below to require this password for remote devices.'
                           : 'Password login active for both FTP and remote Phone Web access.'}
@@ -3134,11 +3127,11 @@ const { useState, useEffect, useRef } = React;
                   <div className="pt-2 space-y-3 border-t border-[#1E222D]">
                     <div
                       onClick={() => setSettings({ ...settings, anonymous: !settings.anonymous })}
-                      className="flex items-center justify-between p-3.5 rounded-xl bay-surface cursor-pointer"
+                      className="flex items-center justify-between p-4 sm:p-3.5 rounded-xl bay-surface cursor-pointer"
                     >
                       <div>
-                        <div className="text-sm font-medium text-[#F4F5F7]">Allow anonymous login</div>
-                        <div className="text-xs text-[#7F8799]">Recommended for trusted home Wi-Fi networks</div>
+                        <div className="text-base sm:text-sm font-medium text-[#F4F5F7]">Allow anonymous login</div>
+                        <div className="text-sm sm:text-xs text-[#7F8799]">Recommended for trusted home Wi-Fi networks</div>
                       </div>
                       <button
                         type="button"
@@ -3150,11 +3143,11 @@ const { useState, useEffect, useRef } = React;
 
                     <div
                       onClick={() => setSettings({ ...settings, readOnly: !settings.readOnly })}
-                      className="flex items-center justify-between p-3.5 rounded-xl bay-surface cursor-pointer"
+                      className="flex items-center justify-between p-4 sm:p-3.5 rounded-xl bay-surface cursor-pointer"
                     >
                       <div>
-                        <div className="text-sm font-medium text-[#F4F5F7]">Read-only mode</div>
-                        <div className="text-xs text-[#7F8799]">Block uploads, edits, and deletions from remote clients</div>
+                        <div className="text-base sm:text-sm font-medium text-[#F4F5F7]">Read-only mode</div>
+                        <div className="text-sm sm:text-xs text-[#7F8799]">Block uploads, edits, and deletions from remote clients</div>
                       </div>
                       <button
                         type="button"
@@ -3168,57 +3161,12 @@ const { useState, useEffect, useRef } = React;
                   <div className="pt-2">
                     <button
                       type="submit"
-                      className="w-full py-3 bg-[#F4F5F7] hover:bg-white text-[#090A0D] text-sm font-semibold rounded-xl transition-colors"
+                      className="w-full py-3 bg-[#F4F5F7] hover:bg-white text-[#090A0D] text-[15px] sm:text-sm font-semibold rounded-xl transition-colors"
                     >
                       Save and apply changes
                     </button>
                   </div>
                 </form>
-              </div>
-            )}
-
-            {/* TAB 5: ARCHITECTURE & ANDROID */}
-            {activeTab === 'mobile' && (
-              <div className="space-y-4">
-                <div className="p-6 rounded-2xl panel-surface">
-                  <h3 className="text-lg font-bold text-[#F4F5F7]">Cross-platform architecture</h3>
-                  <p className="text-xs sm:text-sm text-[#8E95A5] mt-1 max-w-2xl">
-                    Reverse-engineered teardown of Android Wi-Fi FTP lifecycle constraints paired with our Windows Node.js host engine and Kotlin Android service.
-                  </p>
-                </div>
-
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <div className="p-6 rounded-2xl panel-surface space-y-4">
-                    <div className="flex items-center gap-2.5">
-                      <span className="w-2 h-2 rounded-full bg-[#4D8EFF]" />
-                      <h4 className="text-sm font-semibold text-[#F4F5F7]">Android REA findings</h4>
-                    </div>
-                    <p className="text-xs text-[#8E95A5] leading-relaxed">
-                      Key mechanisms extracted from inspecting <code className="font-mono text-[#6DA2FF]">com.medhaapps.wififtpserver</code>:
-                    </p>
-                    <ul className="space-y-2.5 text-xs text-[#9BA3B4] leading-relaxed">
-                      <li><strong className="text-[#F4F5F7]">Foreground service:</strong> Runs a persistent notification service so Android does not suspend idle sockets after 30 seconds.</li>
-                      <li><strong className="text-[#F4F5F7]">High-perf WifiLock:</strong> Acquires <code className="font-mono text-[#D1D6E0]">WIFI_MODE_FULL_HIGH_PERF</code> to prevent packet throttling when the screen locks.</li>
-                      <li><strong className="text-[#F4F5F7]">RFC 959 passive core:</strong> Dynamically negotiates ephemeral PASV data sockets compatible with Windows Explorer UTF-8 mode.</li>
-                      <li><strong className="text-[#F4F5F7]">All-files storage access:</strong> Uses <code className="font-mono text-[#D1D6E0]">MANAGE_EXTERNAL_STORAGE</code> for full internal and SD card browsing.</li>
-                    </ul>
-                  </div>
-
-                  <div className="p-6 rounded-2xl panel-surface space-y-4">
-                    <div className="flex items-center gap-2.5">
-                      <span className="w-2 h-2 rounded-full bg-[#28D17C]" />
-                      <h4 className="text-sm font-semibold text-[#F4F5F7]">MatrixWifi-Server stack</h4>
-                    </div>
-                    <p className="text-xs text-[#8E95A5] leading-relaxed">
-                      Native modules bundled inside this workspace:
-                    </p>
-                    <ul className="space-y-2.5 text-xs text-[#9BA3B4] leading-relaxed">
-                      <li><strong className="text-[#F4F5F7]">Windows host daemon:</strong> Pure Node.js FTP server in <code className="font-mono text-[#D1D6E0]">server/ftp-server.js</code> with virtualized multi-drive root.</li>
-                      <li><strong className="text-[#F4F5F7]">HTTP bridge & SSE:</strong> Zero-install mobile web manager in <code className="font-mono text-[#D1D6E0]">server/web-server.js</code> with live event streaming.</li>
-                      <li><strong className="text-[#F4F5F7]">Android Kotlin service:</strong> Native implementation in <code className="font-mono text-[#D1D6E0]">android/</code> with CI build pipeline in <code className="font-mono text-[#D1D6E0]">.github/workflows/build-apk.yml</code>.</li>
-                    </ul>
-                  </div>
-                </div>
               </div>
             )}
             </>
@@ -3430,22 +3378,22 @@ const { useState, useEffect, useRef } = React;
                 >
                   <div className="flex items-center justify-between">
                     <div className="text-left">
-                      <h4 className="font-semibold text-base text-[#F4F5F7]">Pair mobile device</h4>
-                      <p className="text-xs text-[#7F8799]">Scan on the same Wi-Fi network</p>
+                      <h4 className="font-semibold text-lg sm:text-base text-[#F4F5F7]">Pair mobile device</h4>
+                      <p className="text-sm sm:text-xs text-[#7F8799]">Scan on the same Wi-Fi network</p>
                     </div>
                     <button
                       onClick={() => setQrModalOpen(false)}
-                      className="w-8 h-8 rounded-xl bay-surface text-[#8E95A5] hover:text-[#F4F5F7] flex items-center justify-center transition-colors"
+                      className="w-9 h-9 sm:w-8 sm:h-8 rounded-xl bay-surface text-[#8E95A5] hover:text-[#F4F5F7] flex items-center justify-center transition-colors"
                     >
                       <Icons.Close className="w-4 h-4" />
                     </button>
                   </div>
 
                   {/* Protocol Switcher */}
-                  <div className="flex recessed-well p-1 rounded-xl text-xs">
+                  <div className="flex recessed-well p-1 rounded-xl text-sm sm:text-xs">
                     <button
                       onClick={() => setQrType('web')}
-                      className={`flex-1 py-1.5 rounded-lg font-medium transition-colors ${
+                      className={`flex-1 py-2 sm:py-1.5 rounded-lg font-medium transition-colors ${
                         qrType === 'web'
                           ? 'bay-surface text-[#F4F5F7]'
                           : 'text-[#7F8799] hover:text-[#D1D6E0]'
@@ -3455,7 +3403,7 @@ const { useState, useEffect, useRef } = React;
                     </button>
                     <button
                       onClick={() => setQrType('ftp')}
-                      className={`flex-1 py-1.5 rounded-lg font-medium transition-colors ${
+                      className={`flex-1 py-2 sm:py-1.5 rounded-lg font-medium transition-colors ${
                         qrType === 'ftp'
                           ? 'bay-surface text-[#F4F5F7]'
                           : 'text-[#7F8799] hover:text-[#D1D6E0]'
@@ -3475,19 +3423,19 @@ const { useState, useEffect, useRef } = React;
                   </div>
 
                   <div className="p-3 recessed-well rounded-xl flex items-center justify-between gap-2 text-left">
-                    <p className="font-mono text-xs text-[#6DA2FF] break-all">
+                    <p className="font-mono text-[13px] sm:text-xs text-[#6DA2FF] break-all">
                       {qrTargetUrl}
                     </p>
                     <button
                       onClick={() => copyText(qrTargetUrl, 'qr')}
-                      className="p-1.5 rounded-lg bay-surface text-[#9BA3B4] hover:text-white flex-shrink-0"
+                      className="p-2 sm:p-1.5 rounded-lg bay-surface text-[#9BA3B4] hover:text-white flex-shrink-0"
                       title="Copy URL"
                     >
-                      {copiedKey === 'qr' ? <Icons.Check className="w-3.5 h-3.5 text-[#28D17C]" /> : <Icons.Copy className="w-3.5 h-3.5" />}
+                      {copiedKey === 'qr' ? <Icons.Check className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-[#28D17C]" /> : <Icons.Copy className="w-4 h-4 sm:w-3.5 sm:h-3.5" />}
                     </button>
                   </div>
 
-                  <p className="text-xs text-[#8E95A5] leading-relaxed">
+                  <p className="text-sm sm:text-xs text-[#8E95A5] leading-relaxed">
                     {qrType === 'web'
                       ? 'Point your phone camera here to open the web file explorer in Chrome or Safari.'
                       : 'Scan or paste into Solid Explorer, Cx File Explorer, or Windows File Explorer.'}
@@ -3514,13 +3462,13 @@ const { useState, useEffect, useRef } = React;
                 >
                   <div className="flex items-center justify-between">
                     <div className="text-left">
-                      <h4 className="font-semibold text-base text-[#F4F5F7]">Scan FTP QR code</h4>
-                      <p className="text-xs text-[#7F8799]">Point at the Server Hub QR on your other device</p>
+                      <h4 className="font-semibold text-lg sm:text-base text-[#F4F5F7]">Scan FTP QR code</h4>
+                      <p className="text-sm sm:text-xs text-[#7F8799]">Point at the Server Hub QR on your other device</p>
                     </div>
                     <button
                       type="button"
                       onClick={() => { stopQrCamera(); setQrScanOpen(false); }}
-                      className="w-8 h-8 rounded-xl bay-surface text-[#8E95A5] hover:text-[#F4F5F7] flex items-center justify-center transition-colors"
+                      className="w-9 h-9 sm:w-8 sm:h-8 rounded-xl bay-surface text-[#8E95A5] hover:text-[#F4F5F7] flex items-center justify-center transition-colors"
                     >
                       <Icons.Close className="w-4 h-4" />
                     </button>
@@ -3555,14 +3503,14 @@ const { useState, useEffect, useRef } = React;
                           <Icons.Camera className="w-6 h-6" />
                         </div>
                         <div className="space-y-1">
-                          <div className="text-xs font-semibold text-[#E5E7EB]">
+                          <div className="text-sm sm:text-xs font-semibold text-[#E5E7EB]">
                             {qrScanStatus === 'starting'
                               ? 'Starting camera...'
                               : qrScanStatus === 'decoding'
                                 ? 'Reading QR code...'
                                 : 'Scan via camera photo or image'}
                           </div>
-                          <p className="text-[11px] text-[#7F8799] leading-relaxed">
+                          <p className="text-[13px] sm:text-[11px] text-[#7F8799] leading-relaxed">
                             {qrScanError || 'Tap below to snap a photo of the peer QR code or pick a QR screenshot.'}
                           </p>
                         </div>
@@ -3571,7 +3519,7 @@ const { useState, useEffect, useRef } = React;
                   </div>
 
                   {qrScanError && qrScanStatus === 'scanning' && (
-                    <div className="p-2.5 rounded-xl bg-[#EF4444]/15 border border-[#EF4444]/30 text-[11px] text-[#F87171]">
+                    <div className="p-2.5 rounded-xl bg-[#EF4444]/15 border border-[#EF4444]/30 text-[13px] sm:text-[11px] text-[#F87171]">
                       {qrScanError}
                     </div>
                   )}
@@ -3590,7 +3538,7 @@ const { useState, useEffect, useRef } = React;
                     <button
                       type="button"
                       onClick={() => qrFileInputRef.current?.click()}
-                      className="flex-1 py-2.5 px-4 rounded-xl bg-[#F4F5F7] hover:bg-white text-xs font-semibold text-[#090A0D] flex items-center justify-center gap-2 transition-colors"
+                      className="flex-1 py-3 sm:py-2.5 px-4 rounded-xl bg-[#F4F5F7] hover:bg-white text-sm sm:text-xs font-semibold text-[#090A0D] flex items-center justify-center gap-2 transition-colors"
                     >
                       <Icons.Camera className="w-4 h-4" />
                       <span>Take / Pick QR Photo</span>
@@ -3611,17 +3559,17 @@ const { useState, useEffect, useRef } = React;
                         placeholder="Or paste ftp://10.199.17.135:2121"
                         value={qrManualInput}
                         onChange={(e) => setQrManualInput(e.target.value)}
-                        className="flex-1 recessed-well rounded-xl px-3 py-2 text-xs font-mono text-[#F4F5F7] focus:outline-none focus:border-[#4D8EFF]"
+                        className="flex-1 recessed-well rounded-xl px-3 py-2.5 sm:py-2 text-sm sm:text-xs font-mono text-[#F4F5F7] focus:outline-none focus:border-[#4D8EFF]"
                       />
                       <button
                         type="submit"
                         disabled={!qrManualInput.trim()}
-                        className="px-3.5 py-2 rounded-xl bay-surface hover:border-[#4D8EFF] text-xs font-semibold text-[#E5E7EB] disabled:opacity-40 transition-colors"
+                        className="px-4 py-2.5 sm:px-3.5 sm:py-2 rounded-xl bay-surface hover:border-[#4D8EFF] text-sm sm:text-xs font-semibold text-[#E5E7EB] disabled:opacity-40 transition-colors"
                       >
                         Use
                       </button>
                     </div>
-                    <label className="flex items-center justify-between text-xs text-[#9BA3B4] cursor-pointer select-none">
+                    <label className="flex items-center justify-between text-sm sm:text-xs text-[#9BA3B4] cursor-pointer select-none">
                       <span>Connect automatically after scan</span>
                       <input
                         type="checkbox"

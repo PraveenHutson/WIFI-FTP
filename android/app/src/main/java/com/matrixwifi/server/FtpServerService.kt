@@ -76,6 +76,11 @@ class FtpServerService : Service() {
             }
 
             override fun onStatusChanged(running: Boolean) {
+                if (running) {
+                    startNsd()
+                } else {
+                    stopNsd()
+                }
                 webServer.broadcastSse("status", JSONObject().put("running", running))
                 updateNotification(running)
             }
@@ -111,7 +116,8 @@ class FtpServerService : Service() {
     private fun startAllServices() {
         servicesStarted = true
         acquireLocks()
-        updateNotification(true)
+        // Open UI console in Standby mode; FTP server starts only when user clicks Start server
+        updateNotification(false)
 
         Thread {
             try {
@@ -119,12 +125,6 @@ class FtpServerService : Service() {
             } catch (e: Exception) {
                 e.printStackTrace()
             }
-            try {
-                ftpServer.start()
-            } catch (e: Exception) {
-                e.printStackTrace()
-            }
-            startNsd()
         }.start()
     }
 
@@ -217,6 +217,7 @@ class FtpServerService : Service() {
     }
 
     private fun startNsd() {
+        if (nsdManager != null) return
         try {
             val mgr = getSystemService(Context.NSD_SERVICE) as? NsdManager ?: return
             nsdManager = mgr
@@ -276,6 +277,7 @@ class FtpServerService : Service() {
             discoveryListener?.let { nsdManager?.stopServiceDiscovery(it) }
         } catch (_: Exception) {
         }
+        nsdManager = null
         registrationListener = null
         discoveryListener = null
         discoveredPeers.clear()

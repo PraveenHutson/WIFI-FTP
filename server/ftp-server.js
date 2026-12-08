@@ -60,8 +60,22 @@ class FtpServer extends EventEmitter {
           }
         } catch (e) {}
       }
+      return drives.length > 0 ? drives : ['C'];
     }
-    return drives.length > 0 ? drives : ['C'];
+    if (process.platform === 'darwin') {
+      drives.push('Home', 'Root');
+      try {
+        if (fs.existsSync('/Volumes')) {
+          for (const entry of fs.readdirSync('/Volumes', { withFileTypes: true })) {
+            if (!entry.name.startsWith('.')) {
+              drives.push(entry.name);
+            }
+          }
+        }
+      } catch (e) {}
+      return drives;
+    }
+    return ['Home', 'Root'];
   }
 
   resolveVirtual(currentDir, targetPath) {
@@ -108,9 +122,23 @@ class FtpServer extends EventEmitter {
       }
       const rest = parts.slice(1).join(path.sep);
       return drive + ':\\' + rest;
-    } else {
-      return vPath;
     }
+    const parts = vPath.split('/').filter(Boolean);
+    if (parts[0] === 'Home') {
+      return path.join(os.homedir(), ...parts.slice(1));
+    }
+    if (parts[0] === 'Root') {
+      return '/' + parts.slice(1).join('/');
+    }
+    if (process.platform === 'darwin' && parts[0]) {
+      const volCandidate = path.join('/Volumes', parts[0]);
+      try {
+        if (fs.existsSync(volCandidate)) {
+          return path.join(volCandidate, ...parts.slice(1));
+        }
+      } catch (e) {}
+    }
+    return vPath;
   }
 
   realToVirtual(rPath) {

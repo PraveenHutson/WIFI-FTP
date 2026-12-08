@@ -1,0 +1,170 @@
+name: Build & Release All Platforms
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Build Windows Portable EXE
+        run: npm run build:win
+
+      - name: Upload Windows Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MatrixWifi-Server-Client-Windows-EXE
+          path: dist/*.exe
+
+  build-mac:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Build Universal macOS DMG & ZIP
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npm run build:mac
+
+      - name: Upload macOS Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: MatrixWifi-Server-Client-macOS
+          path: |
+            dist/*.dmg
+            dist/*.zip
+
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.5'
+
+      - name: Prepare Android SDK
+        run: |
+          mkdir -p "${ANDROID_HOME}/licenses"
+          printf "\n24333f8a63b6825ea9c5514f83c2829b004d1fee" > "${ANDROID_HOME}/licenses/android-sdk-license"
+          printf "\n84831b9409646a918e30573bab4c9c91346d8abd" > "${ANDROID_HOME}/licenses/android-sdk-preview-license"
+          printf "\nd975f751698a77b662f1254ddbeed3901e976f5a" > "${ANDROID_HOME}/licenses/intel-android-extra-license"
+          echo "sdk.dir=${ANDROID_HOME}" > android/local.properties
+
+      - name: Build Android APK
+        run: |
+          cd android
+          gradle assembleDebug --no-daemon --stacktrace
+          cp app/build/outputs/apk/debug/app-debug.apk MatrixWifi-Server-Client-2.0.0-Android.apk
+
+      - name: Upload Android APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MatrixWifi-Server-Client-Android-APK
+          path: android/MatrixWifi-Server-Client-2.0.0-Android.apk
+
+  build-ios:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode Project
+        run: |
+          cd ios
+          xcodegen generate
+
+      - name: Build Unsigned Release Archive
+        run: |
+          cd ios
+          xcodebuild -project MatrixWifi.xcodeproj \
+            -scheme MatrixWifi \
+            -configuration Release \
+            -sdk iphoneos \
+            -archivePath build/MatrixWifi.xcarchive \
+            archive \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM=""
+
+      - name: Package Unsigned IPA
+        run: |
+          mkdir -p ios/build/ipa/Payload
+          cp -R "ios/build/MatrixWifi.xcarchive/Products/Applications/MatrixWifi.app" ios/build/ipa/Payload/
+          cd ios/build/ipa
+          zip -r "../../MatrixWifi-Server-Client-2.0.0-iOS-Unsigned.ipa" Payload
+
+      - name: Upload Unsigned IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MatrixWifi-Server-Client-iOS-IPA
+          path: ios/MatrixWifi-Server-Client-2.0.0-iOS-Unsigned.ipa
+
+  publish-release:
+    needs: [ build-windows, build-mac, build-android, build-ios ]
+    if: ${{ !cancelled() && (needs.build-windows.result == 'success' || needs.build-mac.result == 'success' || needs.build-android.result == 'success' || needs.build-ios.result == 'success') }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download All Built Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: MatrixWifi-Server-Client-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: List Release Files
+        run: ls -lh release-assets
+
+      - name: Publish Latest GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v2.0.0
+          name: MatrixWifi-Server&Client v2.0.0
+          make_latest: true
+          overwrite_files: true
+          body: |
+            Automated cross-platform builds for **MatrixWifi-Server&Client v2.0.0**:
+            - **Windows**: `MatrixWifi-Server-Client-2.0.0-Portable.exe`
+            - **macOS**: Universal `.dmg` / `.zip`
+            - **Android**: `MatrixWifi-Server-Client-2.0.0-Android.apk`
+            - **iOS**: `MatrixWifi-Server-Client-2.0.0-iOS-Unsigned.ipa` (install via AltStore / SideStore or Xcode)
+          files: release-assets/*

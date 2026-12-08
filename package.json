@@ -1,11 +1,65 @@
 {
   "name": "matrixwifi-server",
-  "version": "1.0.0",
-  "description": "MatrixWifi-Server: Cross-platform WiFi FTP Server & Hub for Mobile Phone and Windows Laptop with Motion UI",
-  "main": "server/index.js",
+  "version": "2.0.0",
+  "description": "MatrixWifi-Server&Client: Cross-platform WiFi FTP Server & Client Hub for Mobile Phone and Windows Laptop",
+  "main": "electron/main.js",
   "scripts": {
     "start": "node server/index.js",
-    "dev": "node server/index.js"
+    "dev": "node server/index.js",
+    "desktop": "electron .",
+    "build:win": "electron-builder --win portable",
+    "build:mac": "electron-builder --mac"
+  },
+  "build": {
+    "appId": "com.matrixwifi.serverclient",
+    "productName": "MatrixWifi-Server&Client",
+    "directories": {
+      "buildResources": "build",
+      "output": "dist"
+    },
+    "files": [
+      "electron/**/*",
+      "server/**/*",
+      "public/**/*",
+      "!public/app.jsx",
+      "build/icon.png",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.png"
+    },
+    "portable": {
+      "artifactName": "MatrixWifi-Server-Client-${version}-Portable.exe"
+    },
+    "mac": {
+      "category": "public.app-category.utilities",
+      "darkModeSupport": true,
+      "icon": "build/icon.png",
+      "identity": null,
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "universal"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "universal"
+          ]
+        }
+      ],
+      "artifactName": "MatrixWifi-Server-Client-${version}-macOS-${arch}.${ext}"
+    }
   },
   "keywords": [
     "matrixwifi",
@@ -22,5 +76,9 @@
   "license": "MIT",
   "dependencies": {
     "qrcode": "^1.5.4"
+  },
+  "devDependencies": {
+    "electron": "^45.6.1",
+    "electron-builder": "^26.18.0"
   }
 }

@@ -1,51 +1,79 @@
-# MatrixWifi-Server&Client: High-Speed WiFi FTP Server & Cross-Platform Hub
+# MatrixWifi-Server&Client
 
-A production-grade, wireless file-sharing solution for **Windows Laptops** and **Mobile Phones (Android)**, inspired by Medha Apps' *WiFi FTP Server* (`com.medhaapps.wififtpserver`), deconstructed using **REA (Reverse Engineer Anything)** and elevated with fluid **Motion** animations.
-
----
-
-## 🌟 Key Highlights
-
-1. **Zero-Configuration Wireless Transfers**:
-   - Turn your Windows Laptop or Mobile Phone into an RFC 959 compliant FTP/FTPS server.
-   - Access files directly from **Windows File Explorer** (`ftp://10.x.x.x:2121`) without any third-party desktop client.
-2. **Integrated Web File Explorer Bridge**:
-   - Also listens on HTTP (`http://10.x.x.x:8080`), enabling phones, smart TVs, and browsers to upload and download files without needing an FTP app!
-3. **Motion-Powered Interactive UI**:
-   - Real-time radar wave pulse animations indicating live Wi-Fi listening state.
-   - Spring-driven micro-interactions (`stiffness: 350, damping: 25`).
-   - Live transfer speedometer and real-time protocol log streamer.
-   - Instant QR code generator for zero-typing phone camera connection.
-4. **Deep REA Reverse-Engineering Blueprint**:
-   - Complete analysis of battery optimization, `WifiLock` (`WIFI_MODE_FULL_HIGH_PERF`), `WakeLock`, and Scoped Storage on Android 11+.
+**High-Speed Cross-Platform Wi-Fi File Transfer Hub** for **Windows**, **macOS**, **Android**, and **iOS** — transfer files wirelessly between **Phone ↔ Phone**, **Phone ↔ PC/Mac**, and **PC ↔ Mac** over local Wi-Fi or hotspot with no cables or cloud limits.
 
 ---
 
-## 🚀 Quick Start (Windows Laptop)
+## Downloads
 
-### 1. Run the Hub
-From `C:\Users\Praveen\.gemini\antigravity\scratch\wifi-ftp-hub`:
+Installers are built automatically for all 4 platforms via [GitHub Actions](https://github.com/PraveenHutson/WIFI-FTP/actions) and published to [GitHub Releases (Latest)](https://github.com/PraveenHutson/WIFI-FTP/releases/latest):
+
+| Platform | File | Download Location | Notes |
+| --- | --- | --- | --- |
+| **Windows (x64)** | `MatrixWifi-Server-Client-2.0.0-Portable.exe` | [Latest Release](https://github.com/PraveenHutson/WIFI-FTP/releases/latest) | Standalone portable `.exe`, no installation needed |
+| **macOS (Universal)** | `.dmg` / `.zip` | [Latest Release](https://github.com/PraveenHutson/WIFI-FTP/releases/latest) | Apple Silicon + Intel universal app |
+| **Android** | `MatrixWifi-Server-Client-2.0.0-Android.apk` | [Latest Release](https://github.com/PraveenHutson/WIFI-FTP/releases/latest) | Direct APK install (Android 7+) |
+| **iPhone / iPad (iOS)** | `MatrixWifi-Server-Client-2.0.0-iOS-Unsigned.ipa` | [Latest Release](https://github.com/PraveenHutson/WIFI-FTP/releases/latest) | Unsigned `.ipa` (sideload with AltStore / SideStore or Xcode) |
+
+> If a release is still building after a push, open the latest run in [**Actions**](https://github.com/PraveenHutson/WIFI-FTP/actions) to watch progress or download build artifacts directly.
+
+---
+
+## Step-by-Step Setup & Installation
+
+### Windows (Portable `.exe`)
+1. Download `MatrixWifi-Server-Client-2.0.0-Portable.exe` from [Releases](https://github.com/PraveenHutson/WIFI-FTP/releases/latest).
+2. Double-click the `.exe` to launch the standalone desktop window *(if Windows SmartScreen prompts for an unsigned app, click **More info → Run anyway**)*.
+3. Allow **Private networks** access in Windows Defender Firewall so other devices on your Wi-Fi can connect.
+4. The app opens in **Standby** mode for safety. Click **Start server** in **Server Hub** when you are ready to host files.
+
+### macOS (`.dmg` / `.zip`)
+1. Download the macOS `.dmg` (or `.zip`) from [Releases](https://github.com/PraveenHutson/WIFI-FTP/releases/latest).
+2. Drag **`MatrixWifi-Server&Client.app`** into **Applications**.
+3. On first launch, **right-click → Open** (required once for unsigned macOS apps).
+4. Click **Start server** to share Macintosh HD, Home, and mounted `/Volumes/*` drives.
+
+### Android (`.apk`)
+1. Download `MatrixWifi-Server-Client-2.0.0-Android.apk` on your phone and install it *(enable "Install unknown apps" if prompted)*.
+2. Open the app and grant **All Files Access** so all folders (Internal Storage, Downloads, DCIM, SD Card) are accessible.
+3. Tap **Start server** to host your phone, or use **FTP Client** to connect outward to another device.
+4. **Share straight from Gallery**: Select one or more photos/videos in Android Gallery → tap **Share → MatrixWifi-Server&Client**. The app opens **FTP Client** with those items pre-selected and ready to tap **Upload → Remote**.
+
+### iPhone & iPad (`.ipa` / Xcode)
+1. Download `MatrixWifi-Server-Client-2.0.0-iOS-Unsigned.ipa` from [Releases](https://github.com/PraveenHutson/WIFI-FTP/releases/latest).
+2. Sideload the `.ipa` onto your iPhone/iPad using **AltStore**, **SideStore**, or sign & run from a Mac using Xcode (`cd ios && xcodegen generate && open MatrixWifi.xcodeproj`).
+3. Allow **Local Network** permission on first launch.
+4. Access transferred files inside the Apple **Files** app under **On My iPhone › MatrixWifi-Server&Client**, or share photos/videos via **Photos → Share → MatrixWifi-Server&Client**.
+
+---
+
+## How to Transfer Files Between Devices
+
+1. Make sure both devices are on the **same Wi-Fi network** (or connect one device to the other's **Mobile Hotspot**).
+2. Navigate using the tabs: **Server Hub → FTP Client → Files & Drives → Configuration → Activity Logs**.
+3. **Method A — Browser / QR (Zero Setup on Receiver)**:
+   - On Device 1 (**Server Hub**), click **Start server**, then click **Scan Phone**.
+   - On Device 2, scan the **Phone web** QR code with your camera (or open `http://<IP>:8080`) to browse, preview thumbnails, upload, and download files.
+4. **Method B — Windows File Explorer / macOS Finder**:
+   - **Windows**: Press `Win + E`, click the address bar, enter `ftp://<IP>:2121`, and press `Enter`.
+   - **macOS**: Press `Cmd + K` in Finder and enter `ftp://<IP>:2121`.
+5. **Method C — Dual-Pane FTP Client (Device ↔ Device App Transfer)**:
+   - Open the **FTP Client** tab, tap **Scan QR** (or select a discovered nearby device / saved profile) to connect, then move files in either direction (`Upload → Remote` or `Download → Local`).
+
+---
+
+## Run or Build from Source
+
 ```powershell
-node server/index.js
+# Install dependencies and run local dashboard + server (Standby mode)
+npm install
+npm start
 ```
-The server will automatically detect your Wi-Fi IP and display:
-* **FTP Endpoint**: `ftp://<Your-WiFi-IP>:2121`
-* **Web Dashboard**: `http://<Your-WiFi-IP>:8080`
 
-### 2. Connect from Windows File Explorer
-1. Press `Win + E` on any Windows PC connected to the same Wi-Fi.
-2. Click the address bar at the top (or press `Ctrl + L`).
-3. Type: `ftp://<Your-WiFi-IP>:2121` and press `Enter`.
-4. Drag and drop any files or folders to transfer wirelessly at full local Wi-Fi speeds!
+Available scripts in [package.json](package.json):
+* `npm start` — Run headless Node HTTP/FTP console (`http://localhost:8080`)
+* `npm run desktop` — Launch Electron desktop app locally
+* `npm run build:win` — Build Windows standalone portable `.exe` into `dist/`
+* `npm run build:mac` — Build universal macOS `.dmg` & `.zip` (requires macOS)
 
-### 3. Connect from Mobile Phone
-* **Option A (No App Required / PWA)**: Open phone camera, scan the QR code on the web dashboard, and manage files in Chrome or Safari. Tap "Add to Home Screen" to install as a native app!
-* **Option B (FTP Client)**: In apps like Solid Explorer, MiXplorer, or Cx File Explorer, add an FTP server pointing to `<Your-WiFi-IP>` on port `2121`.
-
----
-
-## 📱 Compiling the Mobile APK
-
-The complete Android project is configured in `android/`:
-* Push to GitHub to trigger the automated build in [`.github/workflows/build-apk.yml`](.github/workflows/build-apk.yml) which outputs `MatrixWifi-Server-APK`.
-* Or open `android/` directly in Android Studio and select **Build > Build APK(s)**.
+All 4 platform installers are built automatically via [`.github/workflows/build-all.yml`](.github/workflows/build-all.yml).

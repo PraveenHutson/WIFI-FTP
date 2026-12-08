@@ -1,4 +1,5 @@
 const http = require('http');
+const net = require('net');
 const fs = require('fs');
 const path = require('path');
 const url = require('url');
@@ -20,7 +21,7 @@ class WebServer {
     this.server = null;
     this.sseClients = new Set();
     this.publicDir = path.resolve(__dirname, '..', 'public');
-    this.ftpClient = new FtpClientManager();
+    this.ftpClient = new FtpClientManager(options.dataDir);
 
     // Subscribe to FTP events to stream via SSE
     this.setupFtpSubscriptions();
@@ -60,6 +61,23 @@ class WebServer {
           }
         } catch (e) {}
       }
+    } else if (process.platform === 'darwin') {
+      drives.push({ name: 'Macintosh HD', path: '/' });
+      try {
+        if (fs.existsSync('/Volumes')) {
+          for (const entry of fs.readdirSync('/Volumes', { withFileTypes: true })) {
+            if (entry.name.startsWith('.')) continue;
+            const volPath = path.join('/Volumes', entry.name);
+            try {
+              if (fs.realpathSync(volPath) !== '/') {
+                drives.push({ name: entry.name, path: volPath });
+              }
+            } catch (_) {
+              drives.push({ name: entry.name, path: volPath });
+            }
+          }
+        }
+      } catch (e) {}
     } else {
       drives.push({ name: 'Root', path: '/' });
     }
@@ -79,7 +97,30 @@ class WebServer {
     });
   }
 
-  start() {
+  isLoopbackPortInUse(port) {
+    if (!port || port <= 0) return Promise.resolve(false);
+    return new Promise((resolve) => {
+      const sock = net.connect({ host: '127.0.0.1', port });
+      let settled = false;
+      const done = (inUse) => {
+        if (settled) return;
+        settled = true;
+        try { sock.destroy(); } catch (_) {}
+        resolve(inUse);
+      };
+      sock.setTimeout(250);
+      sock.once('connect', () => done(true));
+      sock.once('timeout', () => done(false));
+      sock.once('error', () => done(false));
+    });
+  }
+
+  async start() {
+    if (await this.isLoopbackPortInUse(this.port)) {
+      const err = new Error(`Port ${this.port} is already bound on 127.0.0.1`);
+      err.code = 'EADDRINUSE';
+      throw err;
+    }
     return new Promise((resolve, reject) => {
       this.server = http.createServer((req, res) => this.handleRequest(req, res));
       this.server.on('error', reject);
@@ -89,6 +130,10 @@ class WebServer {
         }
       });
       this.server.listen(this.port, '0.0.0.0', () => {
+        const addr = this.server.address();
+        if (addr && typeof addr === 'object' && addr.port) {
+          this.port = addr.port;
+        }
         resolve(this.port);
       });
     });

@@ -1,5 +1,6 @@
 node_modules/
 data/
+dist/
 shared/*.mp4
 shared/*.mkv
 shared/*.avi
@@ -12,5 +13,8 @@ android/app/build/
 android/local.properties
 *.apk
 *.aab
+ios/build/
+ios/*.xcodeproj/
+ios/*.ipa
 .DS_Store
 Thumbs.db

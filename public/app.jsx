@@ -254,6 +254,7 @@ const { useState, useEffect, useRef } = React;
       const [qrManualInput, setQrManualInput] = useState('');
       const [sharedQueueCount, setSharedQueueCount] = useState(0);
       const [sharedQueueDir, setSharedQueueDir] = useState('');
+      const [remoteStandbyHint, setRemoteStandbyHint] = useState(null);
       const sharedQueueDirRef = useRef('');
       const [settings, setSettings] = useState({
         port: 2121,
@@ -536,6 +537,7 @@ const { useState, useEffect, useRef } = React;
           showToast('Enter remote host IP address', 'error');
           return;
         }
+        setRemoteStandbyHint(null);
         setClientConnecting(true);
         try {
           const res = await fetch('/api/client/connect', {
@@ -546,14 +548,53 @@ const { useState, useEffect, useRef } = React;
           const data = await res.json();
           if (res.ok && data.success) {
             setClientStatus(data.status);
-            showToast(`Connected to ${cfg.host}:${cfg.port}`, 'success');
+            if (data.resolvedPort) {
+              setClientForm(prev => ({ ...prev, port: data.resolvedPort }));
+            }
+            const usedPort = data.resolvedPort || cfg.port;
+            showToast(`Connected to ${cfg.host}:${usedPort}`, 'success');
             fetchRemoteFiles(cfg.initialDir || '/');
           } else {
+            if (data.code === 'REMOTE_STANDBY') {
+              setRemoteStandbyHint({
+                host: data.host || cfg.host,
+                webPort: data.webPort || 8080,
+                port: data.port || cfg.port || 2121,
+                canRemoteStart: Boolean(data.canRemoteStart),
+                cfg
+              });
+            }
             showToast(data.error || 'Failed to connect', 'error');
           }
         } catch (err) {
           showToast('Connection failed: ' + err.message, 'error');
         } finally {
+          setClientConnecting(false);
+        }
+      };
+
+      const startRemoteAndConnect = async () => {
+        if (!remoteStandbyHint) return;
+        const { host, webPort, port, cfg } = remoteStandbyHint;
+        setClientConnecting(true);
+        try {
+          const res = await fetch('/api/client/start-remote', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ host, webPort })
+          });
+          const data = await res.json();
+          if (!res.ok || !data.success) {
+            showToast(data.error || 'Could not start phone server remotely. Tap Start server on your phone.', 'error');
+            setClientConnecting(false);
+            return;
+          }
+          const finalCfg = { ...cfg, port: data.status?.port || port || 2121 };
+          setClientForm(finalCfg);
+          setRemoteStandbyHint(null);
+          await connectFtpClient(finalCfg);
+        } catch (err) {
+          showToast('Remote start failed: ' + err.message, 'error');
           setClientConnecting(false);
         }
       };
@@ -578,60 +619,94 @@ const { useState, useEffect, useRef } = React;
         const text = (raw || '').trim();
         if (!text) return null;
 
-        // JSON payload support: {"host":"...","port":2121,...}
+        // 1. JSON payload support: {"host":"...","ip":"...","port":2121,...} or {"url":"ftp://..."}
         if (text.startsWith('{') && text.endsWith('}')) {
           try {
             const obj = JSON.parse(text);
-            if (obj && obj.host) {
+            if (obj && typeof obj.url === 'string') {
+              const nested = parseFtpQrPayload(obj.url);
+              if (nested) return nested;
+            }
+            const jsonHost = obj?.host || obj?.ip || obj?.address || obj?.server;
+            if (jsonHost) {
               return {
-                name: obj.name || `QR ${obj.host}`,
+                name: obj.name || `QR ${jsonHost}`,
                 protocol: String(obj.protocol || 'ftp').toLowerCase() === 'ftps' ? 'ftps' : 'ftp',
-                host: String(obj.host).trim(),
+                host: String(jsonHost).trim(),
                 port: parseInt(obj.port, 10) || 2121,
-                user: obj.user || 'anonymous',
-                password: obj.password || '',
-                initialDir: obj.path || '/'
+                user: obj.user || obj.username || 'anonymous',
+                password: obj.password || obj.pass || '',
+                initialDir: obj.path || obj.initialDir || '/'
               };
             }
           } catch (_) {}
         }
 
-        const hasScheme = /^[a-z]+:\/\//i.test(text);
-        const normalized = hasScheme ? text : `ftp://${text}`;
-        try {
-          const parsed = new URL(normalized);
-          const scheme = parsed.protocol.replace(':', '').toLowerCase();
-          if (!parsed.hostname) return null;
+        // 2. Extract URL anywhere inside text (handles "FTP URL: ftp://..." or multiline QR payloads)
+        const embeddedUrl = text.match(/\b((?:ftps?|https?):\/\/[^\s"'<>]+)/i);
+        if (embeddedUrl) {
+          try {
+            const parsed = new URL(embeddedUrl[1]);
+            const scheme = parsed.protocol.replace(':', '').toLowerCase();
+            if (parsed.hostname) {
+              const isWebQr = scheme === 'http' || scheme === 'https';
+              const protocol = scheme === 'ftps' ? 'ftps' : 'ftp';
+              const webPort = isWebQr ? (parseInt(parsed.port, 10) || (scheme === 'https' ? 443 : 8080)) : undefined;
+              const port = isWebQr ? 2121 : (parseInt(parsed.port, 10) || 2121);
+              const user = parsed.username ? decodeURIComponent(parsed.username) : 'anonymous';
+              const password = parsed.password ? decodeURIComponent(parsed.password) : '';
+              const cleanPath = parsed.pathname && parsed.pathname !== '/' ? decodeURIComponent(parsed.pathname) : '/';
 
-          const isWebQr = scheme === 'http' || scheme === 'https';
-          const protocol = scheme === 'ftps' ? 'ftps' : 'ftp';
-          const port = isWebQr
-            ? 2121
-            : (parseInt(parsed.port, 10) || (hasScheme ? 2121 : 2121));
-          const user = parsed.username
-            ? decodeURIComponent(parsed.username)
-            : (clientForm.user || 'anonymous');
-          const password = parsed.password
-            ? decodeURIComponent(parsed.password)
-            : (parsed.username ? '' : (clientForm.password || ''));
-          const cleanPath = parsed.pathname && parsed.pathname !== '/' ? decodeURIComponent(parsed.pathname) : '/';
-
-          return {
-            name: `QR ${parsed.hostname}`,
-            protocol,
-            host: parsed.hostname,
-            port,
-            user,
-            password,
-            initialDir: isWebQr ? '/' : cleanPath,
-            fromWebQr: isWebQr
-          };
-        } catch (_) {
-          return null;
+              return {
+                name: `QR ${parsed.hostname}`,
+                protocol,
+                host: parsed.hostname,
+                port,
+                webPort,
+                user,
+                password,
+                initialDir: isWebQr ? '/' : cleanPath,
+                fromWebQr: isWebQr
+              };
+            }
+          } catch (_) {}
         }
+
+        // 3. Multiline key-value format ("Host: 192.168.x.x\nPort: 2221\nUser: ...")
+        const hostMatch = text.match(/(?:host|ip|server|address)\s*[:=]\s*([a-zA-Z0-9._-]+)/i);
+        if (hostMatch) {
+          const portMatch = text.match(/port\s*[:=]\s*(\d{2,5})/i);
+          const userMatch = text.match(/(?:user|username)\s*[:=]\s*([^\s]+)/i);
+          const passMatch = text.match(/(?:pass|password)\s*[:=]\s*([^\s]+)/i);
+          return {
+            name: `QR ${hostMatch[1]}`,
+            protocol: 'ftp',
+            host: hostMatch[1].trim(),
+            port: portMatch ? (parseInt(portMatch[1], 10) || 2121) : 2121,
+            user: userMatch ? userMatch[1].trim() : 'anonymous',
+            password: passMatch ? passMatch[1] : '',
+            initialDir: '/'
+          };
+        }
+
+        // 4. Bare IP / host:port (requires IPv4, localhost, or dotted domain)
+        const bare = text.match(/^(localhost|\d{1,3}(?:\.\d{1,3}){3}|[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+)(?::(\d{2,5}))?(?:\/(.*))?$/i);
+        if (bare) {
+          return {
+            name: `QR ${bare[1]}`,
+            protocol: 'ftp',
+            host: bare[1],
+            port: bare[2] ? (parseInt(bare[2], 10) || 2121) : 2121,
+            user: 'anonymous',
+            password: '',
+            initialDir: bare[3] ? `/${bare[3]}` : '/'
+          };
+        }
+
+        return null;
       };
 
-      const handleQrDecodedText = (rawText) => {
+      const handleQrDecodedText = async (rawText) => {
         const parsed = parseFtpQrPayload(rawText);
         if (!parsed) {
           setQrScanError(`Unrecognized QR content: "${String(rawText).slice(0, 60)}"`);
@@ -643,30 +718,43 @@ const { useState, useEffect, useRef } = React;
         setQrScanError('');
         setQrManualInput('');
 
+        let resolvedPort = parsed.port;
+        let resolvedUser = parsed.user;
+        if (parsed.fromWebQr) {
+          try {
+            const probeRes = await fetch(`/api/client/probe?host=${encodeURIComponent(parsed.host)}&webPort=${parsed.webPort || 8080}`);
+            if (probeRes.ok) {
+              const pData = await probeRes.json();
+              if (pData.found && pData.port) {
+                resolvedPort = pData.port;
+              }
+            }
+          } catch (_) {}
+        }
+
         const nextForm = {
           name: parsed.name,
           protocol: parsed.protocol,
           host: parsed.host,
-          port: parsed.port,
-          user: parsed.user,
+          port: resolvedPort,
+          user: resolvedUser,
           password: parsed.password
         };
         setClientForm(nextForm);
 
         if (parsed.fromWebQr) {
-          showToast(`Detected web QR — filled FTP host ${parsed.host}:${parsed.port}`, 'info');
+          showToast(`Detected Phone web QR — targeting FTP ${parsed.host}:${resolvedPort}`, 'info');
         } else {
-          showToast(`Scanned ${parsed.protocol.toUpperCase()} QR: ${parsed.host}:${parsed.port}`, 'success');
+          showToast(`Scanned ${parsed.protocol.toUpperCase()} QR: ${parsed.host}:${resolvedPort}`, 'success');
         }
 
         if (qrScanAutoConnect) {
-          connectFtpClient({ ...nextForm, initialDir: parsed.initialDir });
+          connectFtpClient({ ...nextForm, webPort: parsed.webPort, initialDir: parsed.initialDir });
         }
         return true;
       };
 
-      const decodeQrFromCanvas = async (canvas) => {
-        if (!canvas || !canvas.width || !canvas.height) return null;
+      const decodeRawCanvasPass = async (canvas) => {
         if (typeof window.BarcodeDetector === 'function') {
           try {
             const detector = new window.BarcodeDetector({ formats: ['qr_code'] });
@@ -689,9 +777,40 @@ const { useState, useEffect, useRef } = React;
         return null;
       };
 
-      const handleQrFileChange = (e) => {
-        const file = e.target.files?.[0];
-        e.target.value = '';
+      const decodeQrFromCanvas = async (canvas) => {
+        if (!canvas || !canvas.width || !canvas.height) return null;
+        const direct = await decodeRawCanvasPass(canvas);
+        if (direct) return direct;
+
+        // Retry center 60% crop (helps when holding phone at a distance from laptop webcam)
+        const minSide = Math.min(canvas.width, canvas.height);
+        if (minSide >= 260 && typeof window.jsQR === 'function') {
+          try {
+            const cropSize = Math.round(minSide * 0.6);
+            const sx = Math.round((canvas.width - cropSize) / 2);
+            const sy = Math.round((canvas.height - cropSize) / 2);
+            const cropCanvas = document.createElement('canvas');
+            cropCanvas.width = cropSize;
+            cropCanvas.height = cropSize;
+            const cctx = cropCanvas.getContext('2d', { willReadFrequently: true });
+            cctx.drawImage(canvas, sx, sy, cropSize, cropSize, 0, 0, cropSize, cropSize);
+            const cropped = await decodeRawCanvasPass(cropCanvas);
+            if (cropped) return cropped;
+
+            // Retry horizontally un-mirrored pass (some laptop webcams hardware-mirror frames)
+            cctx.save();
+            cctx.translate(cropSize, 0);
+            cctx.scale(-1, 1);
+            cctx.drawImage(canvas, sx, sy, cropSize, cropSize, 0, 0, cropSize, cropSize);
+            cctx.restore();
+            const unmirrored = await decodeRawCanvasPass(cropCanvas);
+            if (unmirrored) return unmirrored;
+          } catch (_) {}
+        }
+        return null;
+      };
+
+      const decodeQrFile = (file) => {
         if (!file) return;
         setQrScanError('');
         setQrScanStatus('decoding');
@@ -710,17 +829,7 @@ const { useState, useEffect, useRef } = React;
             const ctx = canvas.getContext('2d', { willReadFrequently: true });
             ctx.drawImage(img, 0, 0, w, h);
 
-            let raw = await decodeQrFromCanvas(canvas);
-            // Retry with a tighter center crop in case the QR is small inside a distant camera shot
-            if (!raw && Math.min(w, h) > 300) {
-              const cropSize = Math.round(Math.min(w, h) * 0.6);
-              const sx = Math.round((w - cropSize) / 2);
-              const sy = Math.round((h - cropSize) / 2);
-              canvas.width = cropSize;
-              canvas.height = cropSize;
-              ctx.drawImage(img, sx, sy, cropSize, cropSize, 0, 0, cropSize, cropSize);
-              raw = await decodeQrFromCanvas(canvas);
-            }
+            const raw = await decodeQrFromCanvas(canvas);
             if (raw) {
               handleQrDecodedText(raw);
             } else {
@@ -742,11 +851,36 @@ const { useState, useEffect, useRef } = React;
         img.src = url;
       };
 
+      const handleQrFileChange = (e) => {
+        const file = e.target.files?.[0];
+        e.target.value = '';
+        decodeQrFile(file);
+      };
+
+      const handleQrPaste = (e) => {
+        const items = e.clipboardData?.items;
+        if (items) {
+          for (let i = 0; i < items.length; i++) {
+            if (items[i].type.startsWith('image/')) {
+              const file = items[i].getAsFile();
+              if (file) {
+                e.preventDefault();
+                decodeQrFile(file);
+                return;
+              }
+            }
+          }
+        }
+      };
+
       useEffect(() => {
         if (!qrScanOpen || activeTab !== 'client') {
           stopQrCamera();
           return;
         }
+
+        const onWindowPaste = (e) => handleQrPaste(e);
+        window.addEventListener('paste', onWindowPaste);
 
         let cancelled = false;
         const startLiveCamera = async () => {
@@ -757,10 +891,15 @@ const { useState, useEffect, useRef } = React;
           }
           setQrScanStatus('starting');
           try {
-            const stream = await navigator.mediaDevices.getUserMedia({
-              video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
-              audio: false
-            });
+            let stream;
+            try {
+              stream = await navigator.mediaDevices.getUserMedia({
+                video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
+                audio: false
+              });
+            } catch (_) {
+              stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+            }
             if (cancelled) {
               stream.getTracks().forEach(t => t.stop());
               return;
@@ -811,6 +950,7 @@ const { useState, useEffect, useRef } = React;
         return () => {
           cancelled = true;
           clearTimeout(t);
+          window.removeEventListener('paste', onWindowPaste);
           stopQrCamera();
         };
       }, [qrScanOpen, activeTab]);
@@ -2549,6 +2689,40 @@ const { useState, useEffect, useRef } = React;
                     </div>
                   </div>
 
+                  {/* Remote Standby Actionable Hint */}
+                  {remoteStandbyHint && !clientStatus.connected && (
+                    <div className="p-3.5 rounded-2xl border border-[#F59E0B]/40 bg-[#F59E0B]/10 flex flex-wrap items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="text-sm sm:text-xs font-semibold text-[#FCD34D]">
+                          Phone FTP server ({remoteStandbyHint.host}) is in Standby
+                        </div>
+                        <p className="text-xs text-[#CBD2DF] mt-0.5">
+                          Tap <span className="font-semibold text-white">Start server</span> on your phone first{remoteStandbyHint.canRemoteStart ? ', or start it directly from here.' : '.'}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2 flex-shrink-0">
+                        {remoteStandbyHint.canRemoteStart && (
+                          <button
+                            type="button"
+                            onClick={startRemoteAndConnect}
+                            disabled={clientConnecting}
+                            className="px-3.5 py-2 sm:py-1.5 rounded-xl bg-[#4D8EFF] hover:bg-[#629BFF] text-xs font-semibold text-white disabled:opacity-50 transition-colors"
+                          >
+                            {clientConnecting ? 'Starting...' : 'Start Phone FTP & Connect'}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => connectFtpClient(remoteStandbyHint.cfg)}
+                          disabled={clientConnecting}
+                          className="px-3 py-2 sm:py-1.5 rounded-xl bay-surface text-xs font-medium text-[#E5E7EB] hover:border-[#4D8EFF] transition-colors"
+                        >
+                          Retry
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
                   {/* Nearby Auto-Discovered Phones + Saved Profiles */}
                   {(peers.length > 0 || clientProfiles.length > 0) && (
                     <div className="flex flex-wrap items-center gap-2 pt-1">
@@ -3523,8 +3697,23 @@ const { useState, useEffect, useRef } = React;
                   <p className="text-sm sm:text-xs text-[#8E95A5] leading-relaxed">
                     {qrType === 'web'
                       ? 'Point your phone camera here to open the web file explorer in Chrome or Safari.'
-                      : 'Scan or paste into Solid Explorer, Cx File Explorer, or Windows File Explorer.'}
+                      : 'Scan or paste into MatrixWifi FTP Client, Solid Explorer, Cx File Explorer, or Windows File Explorer.'}
                   </p>
+
+                  {qrType === 'ftp' && !status?.isRunning && (
+                    <div className="p-3 rounded-xl border border-[#F59E0B]/40 bg-[#F59E0B]/10 flex items-center justify-between gap-2 text-left">
+                      <span className="text-xs text-[#FCD34D] font-medium">
+                        Server is in Standby — start it so other devices can connect.
+                      </span>
+                      <button
+                        type="button"
+                        onClick={toggleServer}
+                        className="px-3 py-1.5 rounded-lg bg-[#4D8EFF] hover:bg-[#629BFF] text-xs font-semibold text-white whitespace-nowrap transition-colors"
+                      >
+                        Start server
+                      </button>
+                    </div>
+                  )}
                 </motion.div>
               </div>
             )}
@@ -3543,7 +3732,9 @@ const { useState, useEffect, useRef } = React;
                   exit={{ opacity: 0, scale: 0.94 }}
                   transition={{ type: 'spring', stiffness: 360, damping: 28 }}
                   onClick={e => e.stopPropagation()}
-                  className="panel-surface p-5 sm:p-6 rounded-3xl max-w-md w-full space-y-4"
+                  onPaste={handleQrPaste}
+                  tabIndex={-1}
+                  className="panel-surface p-5 sm:p-6 rounded-3xl max-w-md w-full space-y-4 outline-none"
                 >
                   <div className="flex items-center justify-between">
                     <div className="text-left">
@@ -3596,7 +3787,7 @@ const { useState, useEffect, useRef } = React;
                                 : 'Scan via camera photo or image'}
                           </div>
                           <p className="text-[13px] sm:text-[11px] text-[#7F8799] leading-relaxed">
-                            {qrScanError || 'Tap below to snap a photo of the peer QR code or pick a QR screenshot.'}
+                            {qrScanError || 'Tap below to snap/pick a QR photo, press Ctrl+V to paste a QR screenshot, or paste the ftp:// URL below.'}
                           </p>
                         </div>
                       </div>

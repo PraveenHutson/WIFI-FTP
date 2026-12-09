@@ -69,16 +69,26 @@ class FtpClientManager {
   }
 
   async disconnect() {
-    if (this.session) {
-      try {
-        await this.sendCommand('QUIT').catch(() => {});
-      } catch (_) {}
-      try {
-        this.session.socket.destroy();
-      } catch (_) {}
-      this.session = null;
-    }
+    const prev = this.session;
+    this.session = null;
     this.busy = false;
+    this.transferState = null;
+    if (prev) {
+      if (prev.waiting) {
+        const w = prev.waiting;
+        prev.waiting = null;
+        w.reject(new Error('Disconnected'));
+      }
+      prev.destroyed = true;
+      try {
+        if (prev.socket && !prev.socket.destroyed && prev.ready) {
+          prev.socket.write('QUIT\r\n');
+        }
+      } catch (_) {}
+      try {
+        prev.socket?.destroy();
+      } catch (_) {}
+    }
   }
 
   connect(config) {
@@ -96,7 +106,7 @@ class FtpClientManager {
       }
 
       const rawSocket = net.connect({ host, port });
-      rawSocket.setTimeout(15000);
+      rawSocket.setTimeout(7000);
 
       const session = {
         socket: rawSocket,
@@ -106,8 +116,13 @@ class FtpClientManager {
         replyQueue: [],
         waiting: null,
         destroyed: false,
+        ready: false,
         useTls: false
       };
+
+      rawSocket.once('connect', () => {
+        rawSocket.setTimeout(15000);
+      });
 
       const attachSocketHandlers = (sock) => {
         sock.on('data', (chunk) => {
@@ -203,6 +218,7 @@ class FtpClientManager {
           const m = pwdRes.message.match(/"([^"]+)"/);
           if (m) session.currentDir = m[1];
         }
+        session.ready = true;
 
         resolve(this.getStatus());
       } catch (err) {
@@ -325,8 +341,8 @@ class FtpClientManager {
     const lines = raw.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
     const items = [];
     for (const line of lines) {
-      // UNIX ls -l format: drwxr-xr-x 1 owner group 12345 Nov 28 22:57 filename
-      const unix = line.match(/^([dl\-][rwxstST\-]{9})\s+\d+\s+\S+\s+\S+\s+(\d+)\s+([A-Za-z]{3}\s+\d+\s+[\d:]+)\s+(.+)$/);
+      // UNIX ls -l format: drwxr-xr-x 1 owner [group] 12345 Nov 28 22:57 filename
+      const unix = line.match(/^([dl\-][rwxstST\-]{9})[+@.]?\s+\d+\s+\S+\s+(?:\S+\s+)?(\d+)\s+([A-Za-z]{3}\s+\d+\s+[\d:]+)\s+(.+)$/);
       if (unix) {
         const perms = unix[1];
         const name = unix[4].trim();

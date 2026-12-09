@@ -7,7 +7,7 @@ const EventEmitter = require('events');
 class FtpServer extends EventEmitter {
   constructor(options = {}) {
     super();
-    this.port = options.port || 2121;
+    this.port = parseInt(options.port, 10) || 2121;
     this.host = options.host || '0.0.0.0';
     this.multiDrive = options.multiDrive !== false; // Enabled by default on Windows
     this.rootDir = path.resolve(options.rootDir || os.homedir());
@@ -36,16 +36,32 @@ class FtpServer extends EventEmitter {
     if (localAddr === '127.0.0.1' || localAddr === '::1' || localAddr === '::ffff:127.0.0.1') {
       return '127.0.0.1';
     }
-    // Return the actual network interface IP
+    const cleanAddr = (localAddr || '').replace(/^::ffff:/, '');
+    if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(cleanAddr) && cleanAddr !== '0.0.0.0') {
+      return cleanAddr;
+    }
+    // Fallback to active non-internal IPv4 interface
     const interfaces = os.networkInterfaces();
+    const candidates = [];
     for (const name of Object.keys(interfaces)) {
       for (const iface of interfaces[name]) {
-        if (iface.family === 'IPv4' && !iface.internal) {
-          return iface.address;
+        if (iface.family === 'IPv4' && !iface.internal && !iface.address.startsWith('169.254.')) {
+          candidates.push({ name, address: iface.address });
         }
       }
     }
+    candidates.sort((a, b) => this.rankInterface(a.name) - this.rankInterface(b.name));
+    if (candidates.length > 0) return candidates[0].address;
     return '127.0.0.1';
+  }
+
+  rankInterface(name) {
+    const lower = (name || '').toLowerCase();
+    if (lower.includes('wi-fi') || lower.includes('wifi') || lower.includes('wlan')) return 0;
+    if (lower.includes('hotspot') || lower.includes('local area connection*')) return 1;
+    if (lower.includes('ethernet') && !lower.includes('vethernet') && !lower.includes('virtual')) return 2;
+    if (lower.includes('vethernet') || lower.includes('wsl') || lower.includes('docker') || lower.includes('vmware') || lower.includes('virtual') || lower.includes('bluetooth')) return 9;
+    return 4;
   }
 
   getSystemDrives() {
@@ -833,11 +849,12 @@ class FtpServer extends EventEmitter {
     const ips = [];
     for (const name of Object.keys(interfaces)) {
       for (const iface of interfaces[name]) {
-        if (iface.family === 'IPv4' && !iface.internal) {
+        if (iface.family === 'IPv4' && !iface.internal && !iface.address.startsWith('169.254.')) {
           ips.push({ name, address: iface.address });
         }
       }
     }
+    ips.sort((a, b) => this.rankInterface(a.name) - this.rankInterface(b.name));
 
     const clientList = [];
     for (const [id, c] of this.clients.entries()) {

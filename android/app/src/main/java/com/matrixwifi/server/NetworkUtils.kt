@@ -20,11 +20,16 @@ object NetworkUtils {
             val interfaces = Collections.list(NetworkInterface.getNetworkInterfaces())
             for (intf in interfaces) {
                 if (!intf.isUp || intf.isLoopback) continue
+                val lower = intf.name.lowercase()
+                if (
+                    lower.contains("rmnet") || lower.contains("ccmni") || lower.contains("pdp") ||
+                    lower.contains("tun") || lower.contains("ppp") || lower.contains("dummy")
+                ) continue
                 val addrs = Collections.list(intf.inetAddresses)
                 for (addr in addrs) {
                     if (!addr.isLoopbackAddress && addr is Inet4Address) {
                         val ip = addr.hostAddress ?: continue
-                        val lower = intf.name.lowercase()
+                        if (ip.startsWith("169.254.")) continue
                         val label = when {
                             lower.contains("ap") || lower.contains("softap") || lower.contains("swlan") || ip.startsWith("192.168.43.") -> "Hotspot"
                             lower.contains("wlan") -> "Wi-Fi"

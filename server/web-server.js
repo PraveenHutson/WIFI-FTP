@@ -17,7 +17,7 @@ try {
 class WebServer {
   constructor(ftpServer, options = {}) {
     this.ftpServer = ftpServer;
-    this.port = options.port || 8080;
+    this.port = options.port !== undefined ? options.port : 8080;
     this.server = null;
     this.sseClients = new Set();
     this.publicDir = path.resolve(__dirname, '..', 'public');
@@ -112,6 +112,70 @@ class WebServer {
       sock.once('connect', () => done(true));
       sock.once('timeout', () => done(false));
       sock.once('error', () => done(false));
+    });
+  }
+
+  probeRemoteHttpStatus(host, candidatePorts = [8080, 8081]) {
+    const cleanHost = (host || '').trim();
+    const uniquePorts = [...new Set(candidatePorts.filter(Boolean).map(p => parseInt(p, 10)).filter(p => p > 0))];
+    return (async () => {
+      for (const webPort of uniquePorts) {
+        const res = await new Promise((resolve) => {
+          const req = http.get({ host: cleanHost, port: webPort, path: '/api/status', timeout: 1500 }, (r) => {
+            if (r.statusCode !== 200) {
+              r.resume();
+              return resolve(null);
+            }
+            let raw = '';
+            r.on('data', chunk => { raw += chunk; });
+            r.on('end', () => {
+              try {
+                const parsed = JSON.parse(raw);
+                const parsedPort = parseInt(parsed?.port, 10);
+                if (parsed && parsedPort > 0) {
+                  parsed.port = parsedPort;
+                  return resolve({ webPort, status: parsed });
+                }
+              } catch (_) {}
+              resolve(null);
+            });
+          });
+          req.on('timeout', () => { try { req.destroy(); } catch (_) {} resolve(null); });
+          req.on('error', () => resolve(null));
+        });
+        if (res) return res;
+      }
+      return null;
+    })();
+  }
+
+  triggerRemoteFtpStart(host, webPort = 8080) {
+    return new Promise((resolve, reject) => {
+      const req = http.request({
+        host: (host || '').trim(),
+        port: parseInt(webPort, 10) || 8080,
+        path: '/api/start',
+        method: 'POST',
+        timeout: 3000,
+        headers: { 'Content-Length': 0 }
+      }, (r) => {
+        let raw = '';
+        r.on('data', c => { raw += c; });
+        r.on('end', () => {
+          try {
+            const parsed = JSON.parse(raw || '{}');
+            if (r.statusCode === 200 && parsed.success) {
+              return resolve(parsed);
+            }
+            return reject(new Error(parsed.error || `Remote device returned HTTP ${r.statusCode}`));
+          } catch (err) {
+            reject(err);
+          }
+        });
+      });
+      req.on('timeout', () => { try { req.destroy(); } catch (_) {} reject(new Error('Remote start timed out')); });
+      req.on('error', reject);
+      req.end();
     });
   }
 
@@ -333,7 +397,7 @@ class WebServer {
       this.ftpServer.start()
         .then(() => {
           res.writeHead(200, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ success: true, status: this.ftpServer.getStatus() }));
+          res.end(JSON.stringify({ success: true, status: { ...this.ftpServer.getStatus(), webPort: this.port } }));
         })
         .catch((err) => {
           res.writeHead(500, { 'Content-Type': 'application/json' });
@@ -346,7 +410,7 @@ class WebServer {
       this.ftpServer.stop()
         .then(() => {
           res.writeHead(200, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ success: true, status: this.ftpServer.getStatus() }));
+          res.end(JSON.stringify({ success: true, status: { ...this.ftpServer.getStatus(), webPort: this.port } }));
         })
         .catch((err) => {
           res.writeHead(500, { 'Content-Type': 'application/json' });
@@ -388,7 +452,7 @@ class WebServer {
           }
 
           res.writeHead(200, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ success: true, status: this.ftpServer.getStatus() }));
+          res.end(JSON.stringify({ success: true, status: { ...this.ftpServer.getStatus(), webPort: this.port } }));
         } catch (e) {
           res.writeHead(400, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ success: false, error: e.message }));
@@ -455,12 +519,78 @@ class WebServer {
         return res.end(JSON.stringify({ success: true, profiles }));
       }
 
+      if (pathname === '/api/client/probe' && req.method === 'GET') {
+        const host = parsedUrl.searchParams.get('host') || '';
+        const wp = parsedUrl.searchParams.get('webPort');
+        const ports = wp ? [parseInt(wp, 10), 8080, 8081] : [8080, 8081];
+        this.probeRemoteHttpStatus(host, ports).then(result => {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          if (result) {
+            res.end(JSON.stringify({
+              found: true,
+              webPort: result.webPort,
+              port: result.status.port,
+              isRunning: Boolean(result.status.isRunning),
+              anonymous: Boolean(result.status.anonymous),
+              authRequired: Boolean(result.status.authRequired)
+            }));
+          } else {
+            res.end(JSON.stringify({ found: false }));
+          }
+        });
+        return;
+      }
+
+      if (pathname === '/api/client/start-remote' && req.method === 'POST') {
+        readJsonBody()
+          .then(b => this.triggerRemoteFtpStart(b.host, b.webPort || 8080))
+          .then(result => {
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ success: true, status: result.status }));
+          })
+          .catch(err => sendErr(400, err));
+        return;
+      }
+
       if (pathname === '/api/client/connect' && req.method === 'POST') {
         readJsonBody()
-          .then(cfg => this.ftpClient.connect(cfg))
-          .then(status => {
-            res.writeHead(200, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ success: true, status }));
+          .then(async (cfg) => {
+            try {
+              const status = await this.ftpClient.connect(cfg);
+              res.writeHead(200, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify({ success: true, status }));
+            } catch (err) {
+              const msg = err?.message || String(err);
+              if (err?.code === 'ECONNREFUSED' || /ECONNREFUSED/i.test(msg)) {
+                const wpList = cfg.webPort ? [cfg.webPort, 8080, 8081] : [8080, 8081];
+                const remote = await this.probeRemoteHttpStatus(cfg.host, wpList);
+                if (remote && remote.status) {
+                  if (!remote.status.isRunning) {
+                    res.writeHead(400, { 'Content-Type': 'application/json' });
+                    return res.end(JSON.stringify({
+                      success: false,
+                      code: 'REMOTE_STANDBY',
+                      host: cfg.host,
+                      webPort: remote.webPort,
+                      port: remote.status.port || cfg.port || 2121,
+                      canRemoteStart: !remote.status.authRequired,
+                      error: `Phone FTP server (${cfg.host}) is in Standby. Tap Start server on your phone or click Start Phone FTP & Connect.`
+                    }));
+                  }
+                  if (remote.status.port && remote.status.port !== (parseInt(cfg.port, 10) || 2121)) {
+                    const retryCfg = { ...cfg, port: remote.status.port };
+                    const retryStatus = await this.ftpClient.connect(retryCfg);
+                    res.writeHead(200, { 'Content-Type': 'application/json' });
+                    return res.end(JSON.stringify({ success: true, status: retryStatus, resolvedPort: remote.status.port }));
+                  }
+                }
+                return sendErr(400, new Error(`Connection refused at ${cfg.host}:${cfg.port || 2121}. Make sure FTP server is started on the device and both devices share the same Wi-Fi.`));
+              }
+              if (/timed out|ETIMEDOUT/i.test(msg)) {
+                return sendErr(400, new Error(`Timed out connecting to ${cfg.host}:${cfg.port || 2121}. Check both devices are on the same Wi-Fi/hotspot and firewall/VPN isn't blocking it.`));
+              }
+              sendErr(400, err);
+            }
           })
           .catch(err => sendErr(400, err));
         return;

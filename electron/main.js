@@ -1,4 +1,4 @@
-const { app, BrowserWindow, dialog, shell, Menu } = require('electron');
+const { app, BrowserWindow, dialog, shell, Menu, session } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { startServices, stopServices } = require('../server/index');
@@ -93,6 +93,19 @@ function createWindow(webPort) {
 
 app.whenReady().then(async () => {
   if (!gotTheLock) return;
+
+  try {
+    session.defaultSession.setPermissionCheckHandler((_webContents, permission) => {
+      if (permission === 'media' || permission === 'clipboard-read') return true;
+      return true;
+    });
+    session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) => {
+      if (permission === 'media' || permission === 'clipboard-read' || permission === 'mediaKeySystem') {
+        return callback(true);
+      }
+      return callback(false);
+    });
+  } catch (_) {}
 
   try {
     runningServices = await startBackendWithFallback();

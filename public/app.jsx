@@ -453,7 +453,7 @@ const { useState, useEffect, useRef } = React;
 
       useEffect(() => {
         if (!clientTransferBusy) return;
-        const t = setInterval(async () => {
+        const pollStatus = async () => {
           try {
             const res = await fetch('/api/client/status');
             if (res.ok) {
@@ -461,7 +461,9 @@ const { useState, useEffect, useRef } = React;
               setClientStatus(s);
             }
           } catch (_) {}
-        }, 700);
+        };
+        pollStatus();
+        const t = setInterval(pollStatus, 300);
         return () => clearInterval(t);
       }, [clientTransferBusy]);
 
@@ -1078,7 +1080,12 @@ const { useState, useEffect, useRef } = React;
           }
         }
 
-        const items = direction === 'download' ? remoteSelected : clientLocalSelected;
+        const items = direction === 'download'
+          ? remoteSelected.map(p => {
+              const entry = visibleRemoteFiles.find(f => f.path === p);
+              return { path: p, isDirectory: Boolean(entry?.isDirectory) };
+            })
+          : clientLocalSelected;
         const targetDir = direction === 'download' ? clientLocalDir : remoteDir;
         setClientTransferBusy(true);
         try {
@@ -1089,10 +1096,11 @@ const { useState, useEffect, useRef } = React;
           });
           const data = await res.json();
           if (res.ok && data.success) {
+            const transferredCount = data.filesTransferred ?? data.count ?? items.length;
             showToast(
               direction === 'download'
-                ? `Saved ${data.count} file(s) to local folder`
-                : `Uploaded ${data.count} file(s) to remote server`,
+                ? `Saved ${transferredCount} file(s) to local folder`
+                : `Uploaded ${transferredCount} file(s) to remote server`,
               'success'
             );
             if (direction === 'download') {
@@ -1110,6 +1118,54 @@ const { useState, useEffect, useRef } = React;
         } finally {
           setClientTransferBusy(false);
           setClientStatus(prev => ({ ...prev, transfer: null }));
+        }
+      };
+
+      const deleteSelectedClientLocal = async () => {
+        if (!clientLocalSelected.length) return;
+        if (!confirm(`Delete ${clientLocalSelected.length} selected local item(s) (including folders)?`)) return;
+        try {
+          const res = await fetch('/api/delete-batch', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ paths: clientLocalSelected })
+          });
+          const data = await res.json().catch(() => ({}));
+          if (res.ok && data.success) {
+            showToast(`Deleted ${data.count ?? clientLocalSelected.length} local item(s)`, 'success');
+            setClientLocalSelected([]);
+            fetchClientLocalFiles(clientLocalDir);
+          } else {
+            showToast(data.error || 'Batch delete failed', 'error');
+          }
+        } catch (err) {
+          showToast('Delete error: ' + err.message, 'error');
+        }
+      };
+
+      const deleteSelectedClientRemote = async () => {
+        if (!remoteSelected.length) return;
+        if (!confirm(`Delete ${remoteSelected.length} selected remote item(s) (including folders)?`)) return;
+        const items = remoteSelected.map(p => {
+          const entry = visibleRemoteFiles.find(f => f.path === p);
+          return { path: p, isDirectory: Boolean(entry?.isDirectory) };
+        });
+        try {
+          const res = await fetch('/api/client/delete-batch', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ items })
+          });
+          const data = await res.json().catch(() => ({}));
+          if (res.ok && data.success) {
+            showToast(`Deleted ${data.count ?? items.length} remote item(s)`, 'success');
+            setRemoteSelected([]);
+            fetchRemoteFiles(remoteDir);
+          } else {
+            showToast(data.error || 'Remote batch delete failed', 'error');
+          }
+        } catch (err) {
+          showToast('Remote delete error: ' + err.message, 'error');
         }
       };
 
@@ -1371,14 +1427,15 @@ const { useState, useEffect, useRef } = React;
         showToast('Upload cancelled', 'info');
       };
 
-      const selectableFiles = files.filter(f => !f.isDirectory && !f.isDrive);
+      const selectableFiles = files.filter(f => !f.isDrive);
       const sumSelectedBytes = (items, selectedPaths) =>
         items.filter(f => !f.isDirectory && selectedPaths.includes(f.path)).reduce((acc, f) => acc + (Number(f.size) || 0), 0);
       const selectedFilesBytes = sumSelectedBytes(selectableFiles, selectedFiles);
-      const clientLocalSelectable = clientLocalFiles.filter(f => !f.isDirectory && !f.isDrive);
+      const clientLocalSelectable = clientLocalFiles.filter(f => !f.isDrive);
       const clientLocalSelectedBytes = sumSelectedBytes(clientLocalSelectable, clientLocalSelected);
       const visibleRemoteFiles = remoteFiles.filter(f => showHiddenFiles || !f.name.startsWith('.'));
-      const remoteSelectable = visibleRemoteFiles.filter(f => !f.isDirectory);
+      const isProtectedRemoteDrive = (f) => remoteDir === '/' && remoteParent === null && /^[A-Za-z]:?$/.test(f.name);
+      const remoteSelectable = visibleRemoteFiles.filter(f => !isProtectedRemoteDrive(f));
       const remoteSelectedBytes = sumSelectedBytes(remoteSelectable, remoteSelected);
 
       const toggleFileSelection = (filePath) => {
@@ -1410,9 +1467,20 @@ const { useState, useEffect, useRef } = React;
 
       const downloadSelectedFiles = () => {
         if (selectedFiles.length === 0) return;
-        const targets = [...selectedFiles];
-        showToast(`Starting download of ${targets.length} file${targets.length > 1 ? 's' : ''}...`, 'success');
-        targets.forEach((filePath, idx) => {
+        const fileTargets = selectedFiles.filter(p => {
+          const entry = files.find(f => f.path === p);
+          return entry && !entry.isDirectory;
+        });
+        if (fileTargets.length === 0) {
+          showToast('Use the FTP Client tab to transfer entire folders.', 'info');
+          return;
+        }
+        if (fileTargets.length < selectedFiles.length) {
+          showToast(`Downloading ${fileTargets.length} file(s) (use FTP Client for folders)`, 'info');
+        } else {
+          showToast(`Starting download of ${fileTargets.length} file${fileTargets.length > 1 ? 's' : ''}...`, 'success');
+        }
+        fileTargets.forEach((filePath, idx) => {
           if (idx === 0) {
             triggerDownloadUrl(filePath);
           } else {
@@ -1423,17 +1491,29 @@ const { useState, useEffect, useRef } = React;
 
       const deleteSelectedFiles = async () => {
         if (selectedFiles.length === 0) return;
-        if (!confirm(`Delete ${selectedFiles.length} selected file(s)?`)) return;
+        if (!confirm(`Delete ${selectedFiles.length} selected item(s)?`)) return;
         let removed = 0;
-        for (const filePath of selectedFiles) {
-          try {
-            const res = await fetch(`/api/delete?file=${encodeURIComponent(filePath)}`, { method: 'DELETE' });
-            if (res.ok) removed++;
-          } catch (_) {}
-        }
+        try {
+          const res = await fetch('/api/delete-batch', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ paths: selectedFiles })
+          });
+          if (res.ok) {
+            const data = await res.json();
+            removed = data.count ?? selectedFiles.length;
+          } else if (res.status === 404) {
+            for (const filePath of selectedFiles) {
+              try {
+                const r = await fetch(`/api/delete?file=${encodeURIComponent(filePath)}`, { method: 'DELETE' });
+                if (r.ok) removed++;
+              } catch (_) {}
+            }
+          }
+        } catch (_) {}
         setSelectedFiles([]);
         fetchFiles(currentPath);
-        showToast(`Removed ${removed} file${removed === 1 ? '' : 's'}`, removed > 0 ? 'success' : 'error');
+        showToast(`Deleted ${removed} item${removed === 1 ? '' : 's'}`, removed > 0 ? 'success' : 'error');
       };
 
       const getMediaKind = (name) => {
@@ -2147,9 +2227,14 @@ const { useState, useEffect, useRef } = React;
                               )}
                             </div>
                             <div className="text-xs text-[#8E95A5] font-mono tabular-nums mt-0.5 truncate">
-                              {formatBytes(uploadState.loaded)} / {formatBytes(uploadState.total)} · {uploadState.percent}%
-                              {uploadState.batchTotal > 1 && uploadState.overallTotal > 0 && (
-                                <> · Total {Math.min(100, Math.round((uploadState.overallLoaded / uploadState.overallTotal) * 100))}%</>
+                              {uploadState.batchTotal > 1 && uploadState.overallTotal > 0 ? (
+                                <>
+                                  {formatBytes(uploadState.overallLoaded)} / {formatBytes(uploadState.overallTotal)} ({Math.min(100, Math.round((uploadState.overallLoaded / uploadState.overallTotal) * 100))}%) · Remaining: {formatBytes(Math.max(0, uploadState.overallTotal - uploadState.overallLoaded))}
+                                </>
+                              ) : (
+                                <>
+                                  {formatBytes(uploadState.loaded)} / {formatBytes(uploadState.total)} · {uploadState.percent}% · Remaining: {formatBytes(Math.max(0, (uploadState.total || 0) - (uploadState.loaded || 0)))}
+                                </>
                               )}
                               {' '}· Dest: <span className="text-[#D1D6E0]">{uploadState.destDir}</span>
                             </div>
@@ -2200,7 +2285,14 @@ const { useState, useEffect, useRef } = React;
                                 ? 'bg-[#EF4444]'
                                 : 'bg-gradient-to-r from-[#3574E8] to-[#6DA2FF]'
                           }`}
-                          style={{ width: `${Math.max(2, uploadState.percent)}%` }}
+                          style={{
+                            width: `${Math.max(
+                              2,
+                              uploadState.batchTotal > 1 && uploadState.overallTotal > 0
+                                ? Math.min(100, Math.round((uploadState.overallLoaded / uploadState.overallTotal) * 100))
+                                : uploadState.percent
+                            )}%`
+                          }}
                         >
                           {uploadState.status === 'uploading' && (
                             <div className="absolute inset-0 bg-[linear-gradient(90deg,transparent,rgba(255,255,255,0.4),transparent)] shimmer-bar" />
@@ -2284,10 +2376,10 @@ const { useState, useEffect, useRef } = React;
                         <span className="flex items-center gap-2 flex-wrap">
                           <span>
                             {selectedFiles.length > 0
-                              ? `${selectedFiles.length} ${selectedFiles.length === 1 ? 'file' : 'files'} selected`
-                              : `Select all files (${selectableFiles.length})`}
+                              ? `${selectedFiles.length} ${selectedFiles.length === 1 ? 'item' : 'items'} selected`
+                              : `Select all (${selectableFiles.length})`}
                           </span>
-                          {selectedFiles.length > 0 && (
+                          {selectedFiles.length > 0 && selectedFilesBytes > 0 && (
                             <span className="font-mono text-[13px] sm:text-[11px] px-2 py-0.5 rounded-md recessed-well text-[#6DA2FF] tabular-nums">
                               {formatBytes(selectedFilesBytes)}
                             </span>
@@ -2306,10 +2398,10 @@ const { useState, useEffect, useRef } = React;
                           </button>
                           <button
                             onClick={deleteSelectedFiles}
-                            className="px-3.5 py-2 sm:px-3 sm:py-1.5 rounded-lg bay-surface hover:border-[#EF4444]/50 text-sm sm:text-xs font-medium text-[#F87171] flex items-center gap-1.5 whitespace-nowrap transition-colors"
+                            className="px-3.5 py-2 sm:px-3 sm:py-1.5 rounded-lg bg-[#EF4444]/15 border border-[#EF4444]/35 hover:bg-[#EF4444]/25 text-sm sm:text-xs font-semibold text-[#F87171] flex items-center gap-1.5 whitespace-nowrap transition-colors"
                           >
                             <Icons.Trash className="w-4 h-4 sm:w-3.5 sm:h-3.5 flex-shrink-0" />
-                            <span>Delete</span>
+                            <span>Delete ({selectedFiles.length})</span>
                           </button>
                           <button
                             onClick={() => setSelectedFiles([])}
@@ -2340,18 +2432,37 @@ const { useState, useEffect, useRef } = React;
                       {/* Folders first as compact tiles */}
                       {files.some(f => f.isDirectory) && (
                         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5">
-                          {files.filter(f => f.isDirectory).map((folder, idx) => (
-                            <button
-                              key={idx}
-                              onClick={() => fetchFiles(folder.path)}
-                              className="p-3 rounded-xl bay-surface hover:border-[#4D8EFF]/60 flex items-center gap-3 text-left transition-colors"
-                            >
-                              <div className="w-9 h-9 sm:w-8 sm:h-8 rounded-lg recessed-well flex items-center justify-center text-[#6DA2FF] flex-shrink-0">
-                                <Icons.Folder className="w-4 h-4" />
+                          {files.filter(f => f.isDirectory).map((folder, idx) => {
+                            const folderSelected = selectedFiles.includes(folder.path);
+                            return (
+                              <div
+                                key={idx}
+                                onClick={() => fetchFiles(folder.path)}
+                                className={`p-3 rounded-xl bay-surface flex items-center justify-between gap-2 text-left cursor-pointer transition-colors ${
+                                  folderSelected ? 'ring-2 ring-[#4D8EFF] border-[#4D8EFF] bg-[#4D8EFF]/10' : 'hover:border-[#4D8EFF]/60'
+                                }`}
+                              >
+                                <div className="flex items-center gap-2.5 min-w-0">
+                                  <div className="w-9 h-9 sm:w-8 sm:h-8 rounded-lg recessed-well flex items-center justify-center text-[#6DA2FF] flex-shrink-0">
+                                    <Icons.Folder className="w-4 h-4" />
+                                  </div>
+                                  <span className="text-sm font-medium text-[#F4F5F7] truncate">{folder.name}</span>
+                                </div>
+                                {!folder.isDrive && (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => { e.stopPropagation(); toggleFileSelection(folder.path); }}
+                                    className={`w-6 h-6 sm:w-5 sm:h-5 rounded border flex items-center justify-center flex-shrink-0 transition-colors ${
+                                      folderSelected ? 'bg-[#4D8EFF] border-[#4D8EFF] text-white' : 'border-[#384052] bg-[#0B0C10]/80 hover:border-[#4D8EFF]'
+                                    }`}
+                                    title="Select folder"
+                                  >
+                                    {folderSelected && <Icons.Check className="w-3.5 h-3.5" />}
+                                  </button>
+                                )}
                               </div>
-                              <span className="text-sm font-medium text-[#F4F5F7] truncate">{folder.name}</span>
-                            </button>
-                          ))}
+                            );
+                          })}
                         </div>
                       )}
 
@@ -2475,7 +2586,7 @@ const { useState, useEffect, useRef } = React;
                   ) : (
                     <div className="divide-y divide-[#1A1D26]">
                       {files.map((file, idx) => {
-                        const isSelected = !file.isDirectory && selectedFiles.includes(file.path);
+                        const isSelected = !file.isDrive && selectedFiles.includes(file.path);
                         const kind = !file.isDirectory ? getMediaKind(file.name) : 'other';
                         return (
                         <div
@@ -2496,16 +2607,19 @@ const { useState, useEffect, useRef } = React;
                           }`}
                         >
                           <div className="flex items-center gap-3 sm:gap-3.5 min-w-0">
-                            {!file.isDirectory && !file.isDrive ? (
-                              <span
+                            {!file.isDrive ? (
+                              <button
+                                type="button"
+                                onClick={(e) => { e.stopPropagation(); toggleFileSelection(file.path); }}
                                 className={`w-5 h-5 sm:w-4 sm:h-4 rounded border flex items-center justify-center flex-shrink-0 transition-colors ${
                                   isSelected
                                     ? 'bg-[#4D8EFF] border-[#4D8EFF] text-white'
-                                    : 'border-[#384052] bg-[#0B0C10]'
+                                    : 'border-[#384052] bg-[#0B0C10] hover:border-[#4D8EFF]'
                                 }`}
+                                title={file.isDirectory ? 'Select folder' : 'Select file'}
                               >
                                 {isSelected && <Icons.Check className="w-3.5 h-3.5 sm:w-3 sm:h-3" />}
-                              </span>
+                              </button>
                             ) : (
                               <span className="w-5 sm:w-4 flex-shrink-0" />
                             )}
@@ -2852,42 +2966,59 @@ const { useState, useEffect, useRef } = React;
                     </div>
                   </div>
 
-                  {/* Live Dual-Pane Transfer Progress Bar */}
+                  {/* Unified Single Batch Transfer Progress Bar */}
                   <AnimatePresence>
-                    {(clientTransferBusy || clientStatus.transfer) && (
-                      <motion.div
-                        initial={{ opacity: 0, y: -6 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        exit={{ opacity: 0, y: -6 }}
-                        className="p-3.5 rounded-2xl recessed-well border-[#4D8EFF]/40 space-y-2"
-                      >
-                        <div className="flex items-center justify-between text-xs">
-                          <div className="flex items-center gap-2 min-w-0">
-                            <span className="px-2 py-0.5 rounded bg-[#4D8EFF]/15 text-[#6DA2FF] font-medium">
-                              {clientStatus.transfer?.direction === 'upload' ? 'Uploading' : 'Downloading'}
-                            </span>
-                            <span className="font-semibold text-[#F4F5F7] truncate">
-                              {clientStatus.transfer?.fileName || 'Preparing transfer...'}
+                    {(clientTransferBusy || clientStatus.transfer) && (() => {
+                      const tr = clientStatus.transfer;
+                      const isUpload = (tr?.direction || 'upload') === 'upload';
+                      const batchTotal = tr?.batchTotal || tr?.total || 0;
+                      const batchLoaded = tr?.batchLoaded ?? tr?.loaded ?? 0;
+                      const remaining = tr?.remainingBytes ?? Math.max(0, batchTotal - batchLoaded);
+                      const pct = batchTotal > 0 ? Math.min(100, Math.round((batchLoaded / batchTotal) * 100)) : 0;
+                      return (
+                        <motion.div
+                          initial={{ opacity: 0, y: -6 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          exit={{ opacity: 0, y: -6 }}
+                          className="p-3.5 rounded-2xl recessed-well border-[#4D8EFF]/40 space-y-2.5"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span className="px-2 py-0.5 rounded bg-[#4D8EFF]/15 text-[#6DA2FF] font-semibold flex-shrink-0">
+                                {isUpload ? 'Uploading' : 'Downloading'}
+                              </span>
+                              {tr?.totalFiles > 0 && (
+                                <span className="px-2 py-0.5 rounded bay-surface font-mono text-[#CBD2DF] tabular-nums flex-shrink-0">
+                                  {tr.fileIndex || 1} / {tr.totalFiles} {tr.totalFiles === 1 ? 'file' : 'files'}
+                                </span>
+                              )}
+                              <span className="font-semibold text-[#F4F5F7] truncate">
+                                {tr?.fileName || 'Preparing batch transfer...'}
+                              </span>
+                            </div>
+                            <span className="font-mono text-[#6DA2FF] font-semibold tabular-nums flex-shrink-0">
+                              {tr ? `${formatBytes(tr.speedBps)}/s` : 'Starting...'}
                             </span>
                           </div>
-                          <span className="font-mono text-[#6DA2FF] tabular-nums flex-shrink-0">
-                            {clientStatus.transfer ? `${formatBytes(clientStatus.transfer.speedBps)}/s` : 'Working'}
-                          </span>
-                        </div>
-                        <div className="w-full h-2 bg-[#12141A] rounded-full overflow-hidden">
-                          <div
-                            className="h-full bg-[#4D8EFF] rounded-full transition-all duration-150 relative overflow-hidden"
-                            style={{
-                              width: `${clientStatus.transfer?.total > 0
-                                ? Math.max(4, Math.min(100, Math.round((clientStatus.transfer.loaded / clientStatus.transfer.total) * 100)))
-                                : 35}%`
-                            }}
-                          >
-                            <div className="absolute inset-0 bg-[linear-gradient(90deg,transparent,rgba(255,255,255,0.4),transparent)] shimmer-bar" />
+                          <div className="w-full h-2.5 bg-[#12141A] rounded-full overflow-hidden">
+                            <div
+                              className="h-full bg-[#4D8EFF] rounded-full transition-all duration-150 relative overflow-hidden"
+                              style={{ width: `${batchTotal > 0 ? Math.max(4, pct) : 25}%` }}
+                            >
+                              <div className="absolute inset-0 bg-[linear-gradient(90deg,transparent,rgba(255,255,255,0.4),transparent)] shimmer-bar" />
+                            </div>
                           </div>
-                        </div>
-                      </motion.div>
-                    )}
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-[#9BA3B4] tabular-nums">
+                            <span>
+                              {isUpload ? 'Uploaded' : 'Downloaded'}: <span className="text-[#F4F5F7] font-semibold">{formatBytes(batchLoaded)}</span> / <span className="text-[#CBD2DF]">{formatBytes(batchTotal)}</span> ({pct}%)
+                            </span>
+                            <span>
+                              Remaining: <span className="text-[#6DA2FF] font-semibold">{formatBytes(remaining)}</span>
+                            </span>
+                          </div>
+                        </motion.div>
+                      );
+                    })()}
                   </AnimatePresence>
                 </section>
 
@@ -2972,24 +3103,32 @@ const { useState, useEffect, useRef } = React;
                             </span>
                             <span>
                               {clientLocalSelected.length > 0
-                                ? `${clientLocalSelected.length} ${clientLocalSelected.length === 1 ? 'file' : 'files'}`
+                                ? `${clientLocalSelected.length} ${clientLocalSelected.length === 1 ? 'item' : 'items'}`
                                 : `Select all (${clientLocalSelectable.length})`}
                             </span>
-                            {clientLocalSelected.length > 0 && (
+                            {clientLocalSelected.length > 0 && clientLocalSelectedBytes > 0 && (
                               <span className="font-mono text-[13px] sm:text-[11px] px-2 py-0.5 rounded-md recessed-well text-[#6DA2FF] tabular-nums">
                                 {formatBytes(clientLocalSelectedBytes)}
                               </span>
                             )}
                           </button>
                           {clientLocalSelected.length > 0 && (
-                            <div className="flex items-center gap-2">
+                            <div className="flex flex-wrap items-center gap-2">
                               <button
                                 disabled={clientTransferBusy || !clientStatus.connected}
                                 onClick={() => transferSelectedClientFiles('upload')}
                                 className="px-3.5 py-1.5 sm:px-3 sm:py-1 rounded-lg bg-[#4D8EFF] hover:bg-[#629BFF] disabled:opacity-50 text-sm sm:text-xs font-semibold text-white flex items-center gap-1.5 whitespace-nowrap"
                               >
                                 <Icons.Upload className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
-                                <span>Upload to remote</span>
+                                <span>Upload ({clientLocalSelected.length})</span>
+                              </button>
+                              <button
+                                disabled={clientTransferBusy}
+                                onClick={deleteSelectedClientLocal}
+                                className="px-3 py-1.5 sm:px-2.5 sm:py-1 rounded-lg bg-[#EF4444]/15 border border-[#EF4444]/35 hover:bg-[#EF4444]/25 disabled:opacity-50 text-sm sm:text-xs font-semibold text-[#F87171] flex items-center gap-1 whitespace-nowrap"
+                              >
+                                <Icons.Trash className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+                                <span>Delete ({clientLocalSelected.length})</span>
                               </button>
                               <button
                                 onClick={() => setClientLocalSelected([])}
@@ -3019,7 +3158,11 @@ const { useState, useEffect, useRef } = React;
                           <div className="p-10 text-center text-sm sm:text-xs text-[#7F8799]">Empty folder</div>
                         ) : (
                           clientLocalFiles.map((file, idx) => {
-                            const selected = !file.isDirectory && clientLocalSelected.includes(file.path);
+                            const canSelect = !file.isDrive;
+                            const selected = canSelect && clientLocalSelected.includes(file.path);
+                            const toggleLocal = () => setClientLocalSelected(prev =>
+                              prev.includes(file.path) ? prev.filter(p => p !== file.path) : [...prev, file.path]
+                            );
                             return (
                               <div
                                 key={idx}
@@ -3027,9 +3170,7 @@ const { useState, useEffect, useRef } = React;
                                   if (file.isDirectory) {
                                     fetchClientLocalFiles(file.path);
                                   } else {
-                                    setClientLocalSelected(prev =>
-                                      prev.includes(file.path) ? prev.filter(p => p !== file.path) : [...prev, file.path]
-                                    );
+                                    toggleLocal();
                                   }
                                 }}
                                 className={`px-4 py-3 sm:py-2.5 flex items-center justify-between gap-3 cursor-pointer transition-colors ${
@@ -3037,12 +3178,17 @@ const { useState, useEffect, useRef } = React;
                                 }`}
                               >
                                 <div className="flex items-center gap-3 sm:gap-2.5 min-w-0">
-                                  {!file.isDirectory && !file.isDrive ? (
-                                    <span className={`w-5 h-5 sm:w-4 sm:h-4 rounded border flex items-center justify-center flex-shrink-0 ${
-                                      selected ? 'bg-[#4D8EFF] border-[#4D8EFF] text-white' : 'border-[#384052] bg-[#0B0C10]'
-                                    }`}>
+                                  {canSelect ? (
+                                    <button
+                                      type="button"
+                                      onClick={(e) => { e.stopPropagation(); toggleLocal(); }}
+                                      className={`w-5 h-5 sm:w-4 sm:h-4 rounded border flex items-center justify-center flex-shrink-0 transition-colors ${
+                                        selected ? 'bg-[#4D8EFF] border-[#4D8EFF] text-white' : 'border-[#384052] bg-[#0B0C10] hover:border-[#4D8EFF]'
+                                      }`}
+                                      title={file.isDirectory ? 'Select folder' : 'Select file'}
+                                    >
                                       {selected && <Icons.Check className="w-3.5 h-3.5 sm:w-3 sm:h-3" />}
-                                    </span>
+                                    </button>
                                   ) : (
                                     <span className="w-5 sm:w-4 flex-shrink-0" />
                                   )}
@@ -3132,24 +3278,32 @@ const { useState, useEffect, useRef } = React;
                             </span>
                             <span>
                               {remoteSelected.length > 0
-                                ? `${remoteSelected.length} ${remoteSelected.length === 1 ? 'file' : 'files'}`
+                                ? `${remoteSelected.length} ${remoteSelected.length === 1 ? 'item' : 'items'}`
                                 : `Select all (${remoteSelectable.length})`}
                             </span>
-                            {remoteSelected.length > 0 && (
+                            {remoteSelected.length > 0 && remoteSelectedBytes > 0 && (
                               <span className="font-mono text-[13px] sm:text-[11px] px-2 py-0.5 rounded-md recessed-well text-[#34DF8A] tabular-nums">
                                 {formatBytes(remoteSelectedBytes)}
                               </span>
                             )}
                           </button>
                           {remoteSelected.length > 0 && (
-                            <div className="flex items-center gap-2">
+                            <div className="flex flex-wrap items-center gap-2">
                               <button
                                 disabled={clientTransferBusy}
                                 onClick={() => transferSelectedClientFiles('download')}
                                 className="px-3.5 py-1.5 sm:px-3 sm:py-1 rounded-lg bg-[#28D17C] hover:bg-[#34DF8A] disabled:opacity-50 text-sm sm:text-xs font-semibold text-[#090A0D] flex items-center gap-1.5 whitespace-nowrap"
                               >
                                 <Icons.Download className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
-                                <span>Save to local</span>
+                                <span>Save ({remoteSelected.length})</span>
+                              </button>
+                              <button
+                                disabled={clientTransferBusy}
+                                onClick={deleteSelectedClientRemote}
+                                className="px-3 py-1.5 sm:px-2.5 sm:py-1 rounded-lg bg-[#EF4444]/15 border border-[#EF4444]/35 hover:bg-[#EF4444]/25 disabled:opacity-50 text-sm sm:text-xs font-semibold text-[#F87171] flex items-center gap-1 whitespace-nowrap"
+                              >
+                                <Icons.Trash className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+                                <span>Delete ({remoteSelected.length})</span>
                               </button>
                               <button
                                 onClick={() => setRemoteSelected([])}
@@ -3188,8 +3342,12 @@ const { useState, useEffect, useRef } = React;
                           remoteFiles
                             .filter(f => showHiddenFiles || !f.name.startsWith('.'))
                             .map((file, idx) => {
-                              const selected = !file.isDirectory && remoteSelected.includes(file.path);
+                              const canSelect = !isProtectedRemoteDrive(file);
+                              const selected = canSelect && remoteSelected.includes(file.path);
                               const kind = !file.isDirectory ? getMediaKind(file.name) : 'other';
+                              const toggleRemote = () => setRemoteSelected(prev =>
+                                prev.includes(file.path) ? prev.filter(p => p !== file.path) : [...prev, file.path]
+                              );
                               return (
                                 <div
                                   key={idx}
@@ -3197,9 +3355,7 @@ const { useState, useEffect, useRef } = React;
                                     if (file.isDirectory) {
                                       fetchRemoteFiles(file.path);
                                     } else {
-                                      setRemoteSelected(prev =>
-                                        prev.includes(file.path) ? prev.filter(p => p !== file.path) : [...prev, file.path]
-                                      );
+                                      toggleRemote();
                                     }
                                   }}
                                   className={`px-4 py-3 sm:py-2.5 flex items-center justify-between gap-2 cursor-pointer transition-colors ${
@@ -3207,12 +3363,17 @@ const { useState, useEffect, useRef } = React;
                                   }`}
                                 >
                                   <div className="flex items-center gap-3 sm:gap-2.5 min-w-0">
-                                    {!file.isDirectory ? (
-                                      <span className={`w-5 h-5 sm:w-4 sm:h-4 rounded border flex items-center justify-center flex-shrink-0 ${
-                                        selected ? 'bg-[#28D17C] border-[#28D17C] text-[#090A0D]' : 'border-[#384052] bg-[#0B0C10]'
-                                      }`}>
+                                    {canSelect ? (
+                                      <button
+                                        type="button"
+                                        onClick={(e) => { e.stopPropagation(); toggleRemote(); }}
+                                        className={`w-5 h-5 sm:w-4 sm:h-4 rounded border flex items-center justify-center flex-shrink-0 transition-colors ${
+                                          selected ? 'bg-[#28D17C] border-[#28D17C] text-[#090A0D]' : 'border-[#384052] bg-[#0B0C10] hover:border-[#28D17C]'
+                                        }`}
+                                        title={file.isDirectory ? 'Select folder' : 'Select file'}
+                                      >
                                         {selected && <Icons.Check className="w-3.5 h-3.5 sm:w-3 sm:h-3" />}
-                                      </span>
+                                      </button>
                                     ) : (
                                       <span className="w-5 sm:w-4 flex-shrink-0" />
                                     )}
@@ -3454,7 +3615,14 @@ const { useState, useEffect, useRef } = React;
                 <div className="w-full h-2 recessed-well rounded-full overflow-hidden p-0.5">
                   <div
                     className="h-full bg-[#4D8EFF] rounded-full transition-all duration-150 relative overflow-hidden"
-                    style={{ width: `${Math.max(2, uploadState.percent)}%` }}
+                    style={{
+                      width: `${Math.max(
+                        2,
+                        uploadState.batchTotal > 1 && uploadState.overallTotal > 0
+                          ? Math.min(100, Math.round((uploadState.overallLoaded / uploadState.overallTotal) * 100))
+                          : uploadState.percent
+                      )}%`
+                    }}
                   >
                     {uploadState.status === 'uploading' && (
                       <div className="absolute inset-0 bg-[linear-gradient(90deg,transparent,rgba(255,255,255,0.4),transparent)] shimmer-bar" />
@@ -3462,8 +3630,16 @@ const { useState, useEffect, useRef } = React;
                   </div>
                 </div>
                 <div className="flex items-center justify-between text-[11px] font-mono text-[#8E95A5] tabular-nums">
-                  <span>{uploadState.percent}% ({formatBytes(uploadState.loaded)} / {formatBytes(uploadState.total)})</span>
-                  <span>{uploadState.etaStr}</span>
+                  <span>
+                    {uploadState.batchTotal > 1 && uploadState.overallTotal > 0
+                      ? `${Math.min(100, Math.round((uploadState.overallLoaded / uploadState.overallTotal) * 100))}% (${formatBytes(uploadState.overallLoaded)} / ${formatBytes(uploadState.overallTotal)})`
+                      : `${uploadState.percent}% (${formatBytes(uploadState.loaded)} / ${formatBytes(uploadState.total)})`}
+                  </span>
+                  <span>
+                    {uploadState.batchTotal > 1 && uploadState.overallTotal > 0
+                      ? `Left: ${formatBytes(Math.max(0, uploadState.overallTotal - uploadState.overallLoaded))}`
+                      : uploadState.etaStr}
+                  </span>
                 </div>
               </motion.div>
             )}

@@ -392,8 +392,8 @@ class FtpClientManager {
     return '/' + stack.join('/');
   }
 
-  async list(targetDir) {
-    if (this.busy) throw new Error('Transfer in progress');
+  async list(targetDir, internalCall = false) {
+    if (this.busy && !internalCall) throw new Error('Transfer in progress');
     const dir = this.normalizeRemotePath(targetDir || this.session?.currentDir || '/');
     const cwdRes = await this.sendCommand(`CWD ${dir}`);
     if (cwdRes.code >= 400) {
@@ -449,129 +449,355 @@ class FtpClientManager {
     return true;
   }
 
+  async mkdirRecursive(remoteDirPath) {
+    const norm = this.normalizeRemotePath(remoteDirPath);
+    if (norm === '/') return;
+    const parts = norm.split('/').filter(Boolean);
+    let cur = '';
+    for (const part of parts) {
+      cur += `/${part}`;
+      await this.sendCommand(`MKD ${cur}`).catch(() => {});
+    }
+  }
+
   async delete(remotePath, isDir = false) {
     const target = this.normalizeRemotePath(remotePath);
-    const res = await this.sendCommand(`${isDir ? 'RMD' : 'DELE'} ${target}`);
-    if (res.code >= 400) throw new Error(res.message);
+    if (!isDir) {
+      const res = await this.sendCommand(`DELE ${target}`);
+      if (res.code < 400) return true;
+      // If caller didn't pass isDir, fall through to try RMD/recursive delete
+    }
+    const rmdRes = await this.sendCommand(`RMD ${target}`).catch(() => null);
+    if (rmdRes && rmdRes.code < 400) return true;
+
+    // Folder not empty: list children and delete recursively
+    const prevDir = this.session?.currentDir || '/';
+    const listed = await this.list(target, true).catch(() => ({ files: [] }));
+    for (const child of listed.files) {
+      await this.delete(child.path, Boolean(child.isDirectory));
+    }
+    if (prevDir && prevDir !== target) {
+      await this.sendCommand(`CWD ${prevDir}`).catch(() => {});
+      if (this.session) this.session.currentDir = prevDir;
+    }
+    const finalRmd = await this.sendCommand(`RMD ${target}`);
+    if (finalRmd.code >= 400) throw new Error(finalRmd.message);
     return true;
   }
 
-  async downloadToLocal(remotePath, localDir) {
-    const target = this.normalizeRemotePath(remotePath);
-    const fileName = path.posix.basename(target);
-    const destPath = path.join(localDir, fileName);
+  async deleteBatch(items) {
+    let count = 0;
+    for (const item of (items || [])) {
+      const target = typeof item === 'string' ? item : item?.path;
+      const isDir = typeof item === 'object' ? Boolean(item?.isDirectory) : false;
+      if (!target) continue;
+      await this.delete(target, isDir);
+      count++;
+    }
+    return count;
+  }
+
+  expandLocalItems(items, remoteBaseDir) {
+    const baseRemote = this.normalizeRemotePath(remoteBaseDir || this.session?.currentDir || '/');
+    const files = [];
+    const dirsToEnsure = new Set();
+
+    const walk = (localPath, curRemoteDir) => {
+      if (!fs.existsSync(localPath)) return;
+      const stat = fs.statSync(localPath);
+      const name = path.basename(localPath);
+      if (stat.isDirectory()) {
+        const subRemoteDir = curRemoteDir === '/' ? `/${name}` : `${curRemoteDir}/${name}`;
+        dirsToEnsure.add(subRemoteDir);
+        for (const entry of fs.readdirSync(localPath)) {
+          walk(path.join(localPath, entry), subRemoteDir);
+        }
+      } else if (stat.isFile()) {
+        if (curRemoteDir !== baseRemote) dirsToEnsure.add(curRemoteDir);
+        files.push({
+          localPath,
+          remoteDir: curRemoteDir,
+          remotePath: curRemoteDir === '/' ? `/${name}` : `${curRemoteDir}/${name}`,
+          fileName: name,
+          size: stat.size
+        });
+      }
+    };
+
+    for (const item of (items || [])) {
+      const lp = typeof item === 'string' ? item : item?.path;
+      if (lp) walk(lp, baseRemote);
+    }
+
+    const totalBytes = files.reduce((sum, f) => sum + (f.size || 0), 0);
+    return { files, dirsToEnsure: Array.from(dirsToEnsure), totalBytes };
+  }
+
+  async expandRemoteItems(items, localBaseDir) {
+    const files = [];
+    const dirsToCreate = new Set([localBaseDir]);
+    const origDir = this.session?.currentDir || '/';
+
+    const walkRemote = async (remotePath, isDirHint, curLocalDir) => {
+      const norm = this.normalizeRemotePath(remotePath);
+      const name = path.posix.basename(norm);
+      let isDir = Boolean(isDirHint);
+
+      if (isDirHint === undefined) {
+        const cwdCheck = await this.sendCommand(`CWD ${norm}`).catch(() => null);
+        isDir = Boolean(cwdCheck && cwdCheck.code < 400);
+      }
+
+      if (isDir) {
+        const subLocal = path.join(curLocalDir, name);
+        dirsToCreate.add(subLocal);
+        const listed = await this.list(norm, true).catch(() => ({ files: [] }));
+        for (const child of listed.files) {
+          await walkRemote(child.path, Boolean(child.isDirectory), subLocal);
+        }
+      } else {
+        let size = 0;
+        const sizeRes = await this.sendCommand(`SIZE ${norm}`).catch(() => null);
+        if (sizeRes && sizeRes.code === 213) {
+          size = parseInt(sizeRes.message.trim(), 10) || 0;
+        }
+        files.push({
+          remotePath: norm,
+          destPath: path.join(curLocalDir, name),
+          fileName: name,
+          size
+        });
+      }
+    };
+
+    for (const item of (items || [])) {
+      if (typeof item === 'string') {
+        await walkRemote(item, undefined, localBaseDir);
+      } else if (item && item.path) {
+        await walkRemote(item.path, Boolean(item.isDirectory), localBaseDir);
+      }
+    }
+
+    if (origDir) {
+      await this.sendCommand(`CWD ${origDir}`).catch(() => {});
+      if (this.session) this.session.currentDir = origDir;
+    }
+
+    const totalBytes = files.reduce((sum, f) => sum + (f.size || 0), 0);
+    return { files, dirsToCreate: Array.from(dirsToCreate), totalBytes };
+  }
+
+  async transferBatch(direction, items, targetDir) {
+    if (this.busy) throw new Error('Transfer already in progress');
     this.busy = true;
+    const batchStartTime = Date.now();
 
     try {
-      let totalSize = 0;
-      const sizeRes = await this.sendCommand(`SIZE ${target}`).catch(() => null);
-      if (sizeRes && sizeRes.code === 213) {
-        totalSize = parseInt(sizeRes.message.trim(), 10) || 0;
+      if (direction === 'download') {
+        this.transferState = {
+          direction: 'download',
+          fileName: 'Scanning remote folders...',
+          fileIndex: 0,
+          totalFiles: items.length,
+          loaded: 0,
+          total: 0,
+          batchLoaded: 0,
+          batchTotal: 0,
+          remainingBytes: 0,
+          speedBps: 0
+        };
+        const plan = await this.expandRemoteItems(items, targetDir);
+        for (const dir of plan.dirsToCreate) {
+          if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+        }
+        const totalFiles = plan.files.length;
+        const batchTotal = plan.totalBytes;
+        let completedBatchBytes = 0;
+        const results = [];
+
+        for (let i = 0; i < totalFiles; i++) {
+          const entry = plan.files[i];
+          const res = await this._downloadOne(entry.remotePath, entry.destPath, entry.fileName, entry.size, {
+            fileIndex: i + 1,
+            totalFiles,
+            completedBatchBytes,
+            batchTotal,
+            batchStartTime
+          });
+          completedBatchBytes += res.size;
+          results.push(res);
+        }
+        return { count: results.length || plan.dirsToCreate.length, filesTransferred: results.length, results };
+      } else {
+        this.transferState = {
+          direction: 'upload',
+          fileName: 'Preparing files & folders...',
+          fileIndex: 0,
+          totalFiles: items.length,
+          loaded: 0,
+          total: 0,
+          batchLoaded: 0,
+          batchTotal: 0,
+          remainingBytes: 0,
+          speedBps: 0
+        };
+        const plan = this.expandLocalItems(items, targetDir);
+        for (const remoteSub of plan.dirsToEnsure) {
+          await this.mkdirRecursive(remoteSub);
+        }
+        const totalFiles = plan.files.length;
+        const batchTotal = plan.totalBytes;
+        let completedBatchBytes = 0;
+        const results = [];
+
+        for (let i = 0; i < totalFiles; i++) {
+          const entry = plan.files[i];
+          const res = await this._uploadOne(entry.localPath, entry.remotePath, entry.fileName, entry.size, {
+            fileIndex: i + 1,
+            totalFiles,
+            completedBatchBytes,
+            batchTotal,
+            batchStartTime
+          });
+          completedBatchBytes += res.size;
+          results.push(res);
+        }
+        return { count: results.length || plan.dirsToEnsure.length, filesTransferred: results.length, results };
       }
-
-      this.transferState = {
-        direction: 'download',
-        fileName,
-        loaded: 0,
-        total: totalSize,
-        speedBps: 0
-      };
-
-      const dataSock = await this.openDataSocket();
-      const ws = fs.createWriteStream(destPath);
-      const startTime = Date.now();
-      let loaded = 0;
-
-      const transferDone = new Promise((resolve, reject) => {
-        dataSock.on('data', (chunk) => {
-          loaded += chunk.length;
-          const elapsed = Math.max(0.05, (Date.now() - startTime) / 1000);
-          this.transferState = {
-            direction: 'download',
-            fileName,
-            loaded,
-            total: totalSize || loaded,
-            speedBps: Math.round(loaded / elapsed)
-          };
-        });
-        ws.on('finish', resolve);
-        ws.on('error', reject);
-        dataSock.on('error', reject);
-      });
-
-      const retrRes = await this.sendCommand(`RETR ${target}`);
-      if (retrRes.code >= 400) {
-        try { dataSock.destroy(); } catch (_) {}
-        ws.close();
-        throw new Error(retrRes.message);
-      }
-
-      dataSock.pipe(ws);
-      await transferDone;
-      await this.waitForReply(this.session);
-
-      return { success: true, fileName, destPath, size: loaded };
     } finally {
       this.busy = false;
       this.transferState = null;
     }
   }
 
-  async uploadFromLocal(localPath, remoteDir) {
-    if (!fs.existsSync(localPath) || !fs.statSync(localPath).isFile()) {
-      throw new Error('Local file not found');
-    }
-    const stat = fs.statSync(localPath);
-    const fileName = path.basename(localPath);
-    const normDir = this.normalizeRemotePath(remoteDir || this.session?.currentDir || '/');
-    const remotePath = normDir === '/' ? `/${fileName}` : `${normDir}/${fileName}`;
-    this.busy = true;
-
-    try {
-      this.transferState = {
-        direction: 'upload',
-        fileName,
-        loaded: 0,
-        total: stat.size,
-        speedBps: 0
-      };
-
-      const dataSock = await this.openDataSocket();
-      const rs = fs.createReadStream(localPath);
-      const startTime = Date.now();
-      let loaded = 0;
-
-      const storRes = await this.sendCommand(`STOR ${remotePath}`);
-      if (storRes.code >= 400) {
-        try { dataSock.destroy(); } catch (_) {}
-        rs.destroy();
-        throw new Error(storRes.message);
+  async _downloadOne(remotePath, destPath, fileName, knownSize, batch) {
+    let totalSize = knownSize || 0;
+    if (!totalSize) {
+      const sizeRes = await this.sendCommand(`SIZE ${remotePath}`).catch(() => null);
+      if (sizeRes && sizeRes.code === 213) {
+        totalSize = parseInt(sizeRes.message.trim(), 10) || 0;
       }
-
-      await new Promise((resolve, reject) => {
-        rs.on('data', (chunk) => {
-          loaded += chunk.length;
-          const elapsed = Math.max(0.05, (Date.now() - startTime) / 1000);
-          this.transferState = {
-            direction: 'upload',
-            fileName,
-            loaded,
-            total: stat.size,
-            speedBps: Math.round(loaded / elapsed)
-          };
-        });
-        rs.on('error', reject);
-        dataSock.on('error', reject);
-        dataSock.on('close', resolve);
-        rs.pipe(dataSock);
-      });
-
-      await this.waitForReply(this.session);
-      return { success: true, fileName, remotePath, size: loaded };
-    } finally {
-      this.busy = false;
-      this.transferState = null;
     }
+
+    const batchTotal = Math.max(batch.batchTotal || 0, batch.completedBatchBytes + totalSize);
+    this.transferState = {
+      direction: 'download',
+      fileName,
+      fileIndex: batch.fileIndex,
+      totalFiles: batch.totalFiles,
+      loaded: 0,
+      total: totalSize,
+      batchLoaded: batch.completedBatchBytes,
+      batchTotal,
+      remainingBytes: Math.max(0, batchTotal - batch.completedBatchBytes),
+      speedBps: 0
+    };
+
+    const dataSock = await this.openDataSocket();
+    const ws = fs.createWriteStream(destPath);
+    let loaded = 0;
+
+    const transferDone = new Promise((resolve, reject) => {
+      dataSock.on('data', (chunk) => {
+        loaded += chunk.length;
+        const batchLoaded = batch.completedBatchBytes + loaded;
+        const effectiveTotal = Math.max(batchTotal, batchLoaded);
+        const elapsed = Math.max(0.05, (Date.now() - batch.batchStartTime) / 1000);
+        this.transferState = {
+          direction: 'download',
+          fileName,
+          fileIndex: batch.fileIndex,
+          totalFiles: batch.totalFiles,
+          loaded,
+          total: totalSize || loaded,
+          batchLoaded,
+          batchTotal: effectiveTotal,
+          remainingBytes: Math.max(0, effectiveTotal - batchLoaded),
+          speedBps: Math.round(batchLoaded / elapsed)
+        };
+      });
+      ws.on('finish', resolve);
+      ws.on('error', reject);
+      dataSock.on('error', reject);
+    });
+
+    const retrRes = await this.sendCommand(`RETR ${remotePath}`);
+    if (retrRes.code >= 400) {
+      try { dataSock.destroy(); } catch (_) {}
+      ws.close();
+      throw new Error(retrRes.message);
+    }
+
+    dataSock.pipe(ws);
+    await transferDone;
+    await this.waitForReply(this.session);
+
+    return { success: true, fileName, destPath, size: loaded };
+  }
+
+  async _uploadOne(localPath, remotePath, fileName, fileSize, batch) {
+    const batchTotal = Math.max(batch.batchTotal || 0, batch.completedBatchBytes + fileSize);
+    this.transferState = {
+      direction: 'upload',
+      fileName,
+      fileIndex: batch.fileIndex,
+      totalFiles: batch.totalFiles,
+      loaded: 0,
+      total: fileSize,
+      batchLoaded: batch.completedBatchBytes,
+      batchTotal,
+      remainingBytes: Math.max(0, batchTotal - batch.completedBatchBytes),
+      speedBps: 0
+    };
+
+    const dataSock = await this.openDataSocket();
+    const rs = fs.createReadStream(localPath);
+    let loaded = 0;
+
+    const storRes = await this.sendCommand(`STOR ${remotePath}`);
+    if (storRes.code >= 400) {
+      try { dataSock.destroy(); } catch (_) {}
+      rs.destroy();
+      throw new Error(storRes.message);
+    }
+
+    await new Promise((resolve, reject) => {
+      rs.on('data', (chunk) => {
+        loaded += chunk.length;
+        const batchLoaded = batch.completedBatchBytes + loaded;
+        const effectiveTotal = Math.max(batchTotal, batchLoaded);
+        const elapsed = Math.max(0.05, (Date.now() - batch.batchStartTime) / 1000);
+        this.transferState = {
+          direction: 'upload',
+          fileName,
+          fileIndex: batch.fileIndex,
+          totalFiles: batch.totalFiles,
+          loaded,
+          total: fileSize,
+          batchLoaded,
+          batchTotal: effectiveTotal,
+          remainingBytes: Math.max(0, effectiveTotal - batchLoaded),
+          speedBps: Math.round(batchLoaded / elapsed)
+        };
+      });
+      rs.on('error', reject);
+      dataSock.on('error', reject);
+      dataSock.on('close', resolve);
+      rs.pipe(dataSock);
+    });
+
+    await this.waitForReply(this.session);
+    return { success: true, fileName, remotePath, size: loaded };
+  }
+
+  async downloadToLocal(remotePath, localDir) {
+    const res = await this.transferBatch('download', [remotePath], localDir);
+    return res.results[0] || { success: true };
+  }
+
+  async uploadFromLocal(localPath, remoteDir) {
+    const res = await this.transferBatch('upload', [localPath], remoteDir);
+    return res.results[0] || { success: true };
   }
 
   async streamRemoteToHttp(remotePath, res, mime) {

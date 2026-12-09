@@ -570,6 +570,24 @@ final class WebServer: NSObject, FtpServerDelegate {
             return
         }
 
+        if pathname == "/api/delete-batch" && method == "POST" {
+            if ftpServer.readOnly {
+                sendJson(fd: fd, status: 403, json: ["error": "Server is read-only"])
+                return
+            }
+            let body = readJsonBody()
+            let paths = body["paths"] as? [String] ?? []
+            var removed = 0
+            for p in paths where !p.isEmpty {
+                do {
+                    try FileManager.default.removeItem(atPath: p)
+                    removed += 1
+                } catch {}
+            }
+            sendJson(fd: fd, status: 200, json: ["success": true, "count": removed])
+            return
+        }
+
         if pathname == "/api/delete" && method == "DELETE" {
             if ftpServer.readOnly {
                 sendJson(fd: fd, status: 403, json: ["error": "Server is read-only"])
@@ -640,6 +658,7 @@ final class WebServer: NSObject, FtpServerDelegate {
             do {
                 let res = try ftpClient.list(path: params["path"])
                 sendJson(fd: fd, status: 200, json: [
+                    "success": true,
                     "currentDir": res.currentDir,
                     "parentDir": res.parentDir ?? NSNull(),
                     "files": res.files
@@ -651,7 +670,11 @@ final class WebServer: NSObject, FtpServerDelegate {
         case ("/api/client/mkdir", "POST"):
             let body = readJsonBody()
             do {
-                try ftpClient.mkdir(dir: body["dir"] as? String ?? "/", name: body["name"] as? String ?? "")
+                if let fullPath = body["path"] as? String, !fullPath.isEmpty {
+                    ftpClient.mkdirRecursive(remoteDirPath: fullPath)
+                } else {
+                    try ftpClient.mkdir(dir: body["dir"] as? String ?? "/", name: body["name"] as? String ?? "")
+                }
                 sendJson(fd: fd, status: 200, json: ["success": true])
             } catch {
                 sendJson(fd: fd, status: 500, json: ["error": error.localizedDescription])
@@ -660,7 +683,9 @@ final class WebServer: NSObject, FtpServerDelegate {
         case ("/api/client/rename", "POST"):
             let body = readJsonBody()
             do {
-                try ftpClient.rename(fromPath: body["fromPath"] as? String ?? "", toPath: body["toPath"] as? String ?? "")
+                let from = (body["oldPath"] as? String) ?? (body["fromPath"] as? String) ?? ""
+                let to = (body["newPath"] as? String) ?? (body["toPath"] as? String) ?? ""
+                try ftpClient.rename(fromPath: from, toPath: to)
                 sendJson(fd: fd, status: 200, json: ["success": true])
             } catch {
                 sendJson(fd: fd, status: 500, json: ["error": error.localizedDescription])
@@ -675,10 +700,20 @@ final class WebServer: NSObject, FtpServerDelegate {
                 sendJson(fd: fd, status: 500, json: ["error": error.localizedDescription])
             }
 
+        case ("/api/client/delete-batch", "POST"):
+            let body = readJsonBody()
+            let items = body["items"] as? [[String: Any]] ?? []
+            do {
+                let count = try ftpClient.deleteBatch(items: items)
+                sendJson(fd: fd, status: 200, json: ["success": true, "count": count])
+            } catch {
+                sendJson(fd: fd, status: 500, json: ["error": error.localizedDescription])
+            }
+
         case ("/api/client/transfer", "POST"):
             let body = readJsonBody()
             let direction = body["direction"] as? String ?? "download"
-            let items = body["items"] as? [String] ?? []
+            let items = body["items"] as? [Any] ?? []
             let targetDir = body["targetDir"] as? String ?? ""
             do {
                 let count = try ftpClient.transfer(direction: direction, items: items, targetDir: targetDir) { bytes, isDownload in

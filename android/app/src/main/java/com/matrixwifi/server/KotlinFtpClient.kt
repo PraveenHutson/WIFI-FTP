@@ -378,24 +378,177 @@ class KotlinFtpClient(private val context: Context) {
     }
 
     @Synchronized
-    fun delete(path: String, isDir: Boolean) {
-        val cmd = if (isDir) "RMD" else "DELE"
-        val res = sendCommand("$cmd ${normalizeRemote(path)}")
-        if (res.code >= 400) throw IllegalStateException(res.message)
+    fun mkdirRecursive(remoteDirPath: String) {
+        val norm = normalizeRemote(remoteDirPath)
+        if (norm == "/") return
+        var cur = ""
+        for (part in norm.split("/").filter { it.isNotEmpty() }) {
+            cur += "/$part"
+            try { sendCommand("MKD $cur") } catch (_: Exception) {}
+        }
     }
 
     @Synchronized
-    fun downloadToLocal(remotePath: String, localDir: String): JSONObject {
+    fun delete(path: String, isDir: Boolean) {
+        val norm = normalizeRemote(path)
+        if (!isDir) {
+            val res = sendCommand("DELE $norm")
+            if (res.code < 400) return
+        }
+        val rmd = try { sendCommand("RMD $norm") } catch (_: Exception) { null }
+        if (rmd != null && rmd.code < 400) return
+
+        // Non-empty directory: list children and delete recursively
+        val prevDir = currentDir
+        val listed = try { list(norm).optJSONArray("files") ?: JSONArray() } catch (_: Exception) { JSONArray() }
+        for (i in 0 until listed.length()) {
+            val child = listed.optJSONObject(i) ?: continue
+            delete(child.optString("path", ""), child.optBoolean("isDirectory", false))
+        }
+        if (prevDir.isNotEmpty() && prevDir != norm) {
+            try {
+                sendCommand("CWD $prevDir")
+                currentDir = prevDir
+            } catch (_: Exception) {}
+        }
+        val finalRes = sendCommand("RMD $norm")
+        if (finalRes.code >= 400) throw IllegalStateException(finalRes.message)
+    }
+
+    @Synchronized
+    fun deleteBatch(items: JSONArray): Int {
+        var count = 0
+        for (i in 0 until items.length()) {
+            val obj = items.optJSONObject(i)
+            val path = obj?.optString("path", "") ?: items.optString(i, "")
+            val isDir = obj?.optBoolean("isDirectory", false) ?: false
+            if (path.isBlank()) continue
+            delete(path, isDir)
+            count++
+        }
+        return count
+    }
+
+    @Synchronized
+    fun transferBatch(direction: String, items: JSONArray, targetDir: String): JSONObject {
+        val batchStartTime = System.currentTimeMillis()
+        val results = JSONArray()
+
+        if (direction == "download") {
+            data class DownloadPlanItem(val remotePath: String, val destPath: String, val name: String, val size: Long)
+            val plan = mutableListOf<DownloadPlanItem>()
+            val origDir = currentDir
+
+            fun walkRemote(rPath: String, isDirHint: Boolean?, curLocalDir: String) {
+                val norm = normalizeRemote(rPath)
+                val name = norm.substringAfterLast('/')
+                var isDir = isDirHint ?: false
+                if (isDirHint == null) {
+                    val cwdCheck = try { sendCommand("CWD $norm") } catch (_: Exception) { null }
+                    isDir = cwdCheck != null && cwdCheck.code < 400
+                }
+                if (isDir) {
+                    val subLocal = File(curLocalDir, name).absolutePath
+                    File(subLocal).mkdirs()
+                    val children = try { list(norm).optJSONArray("files") ?: JSONArray() } catch (_: Exception) { JSONArray() }
+                    for (i in 0 until children.length()) {
+                        val c = children.optJSONObject(i) ?: continue
+                        walkRemote(c.optString("path", ""), c.optBoolean("isDirectory", false), subLocal)
+                    }
+                } else {
+                    var sz = 0L
+                    try {
+                        val sr = sendCommand("SIZE $norm")
+                        if (sr.code == 213) sz = sr.message.trim().toLongOrNull() ?: 0L
+                    } catch (_: Exception) {}
+                    plan.add(DownloadPlanItem(norm, File(curLocalDir, name).absolutePath, name, sz))
+                }
+            }
+
+            File(targetDir).mkdirs()
+            for (i in 0 until items.length()) {
+                val obj = items.optJSONObject(i)
+                val p = obj?.optString("path", "") ?: items.optString(i, "")
+                val hint: Boolean? = if (obj != null && obj.has("isDirectory")) obj.optBoolean("isDirectory", false) else null
+                if (p.isNotBlank()) walkRemote(p, hint, targetDir)
+            }
+            if (origDir.isNotEmpty()) {
+                try {
+                    sendCommand("CWD $origDir")
+                    currentDir = origDir
+                } catch (_: Exception) {}
+            }
+
+            val totalFiles = plan.size
+            val batchTotal = plan.sumOf { it.size }
+            var completedBatch = 0L
+
+            for ((idx, entry) in plan.withIndex()) {
+                val r = downloadOne(entry.remotePath, entry.destPath, entry.name, entry.size, idx + 1, totalFiles, completedBatch, batchTotal, batchStartTime)
+                completedBatch += r.optLong("size", 0L)
+                results.put(r)
+            }
+            return JSONObject().put("success", true).put("count", maxOf(results.length(), items.length())).put("filesTransferred", results.length()).put("results", results)
+        } else {
+            data class UploadPlanItem(val localFile: File, val remotePath: String, val size: Long)
+            val plan = mutableListOf<UploadPlanItem>()
+            val dirsToEnsure = linkedSetOf<String>()
+            val baseRemote = normalizeRemote(targetDir)
+
+            fun walkLocal(f: File, curRemote: String) {
+                if (!f.exists()) return
+                if (f.isDirectory) {
+                    val subRemote = if (curRemote == "/") "/${f.name}" else "$curRemote/${f.name}"
+                    dirsToEnsure.add(subRemote)
+                    f.listFiles()?.forEach { child -> walkLocal(child, subRemote) }
+                } else if (f.isFile) {
+                    if (curRemote != baseRemote) dirsToEnsure.add(curRemote)
+                    val rp = if (curRemote == "/") "/${f.name}" else "$curRemote/${f.name}"
+                    plan.add(UploadPlanItem(f, rp, f.length()))
+                }
+            }
+
+            for (i in 0 until items.length()) {
+                val obj = items.optJSONObject(i)
+                val p = obj?.optString("path", "") ?: items.optString(i, "")
+                if (p.isNotBlank()) walkLocal(File(p), baseRemote)
+            }
+
+            for (d in dirsToEnsure) mkdirRecursive(d)
+            val totalFiles = plan.size
+            val batchTotal = plan.sumOf { it.size }
+            var completedBatch = 0L
+
+            for ((idx, entry) in plan.withIndex()) {
+                val r = uploadOne(entry.localFile, entry.remotePath, idx + 1, totalFiles, completedBatch, batchTotal, batchStartTime)
+                completedBatch += r.optLong("size", 0L)
+                results.put(r)
+            }
+            return JSONObject().put("success", true).put("count", maxOf(results.length(), dirsToEnsure.size)).put("filesTransferred", results.length()).put("results", results)
+        }
+    }
+
+    private fun downloadOne(
+        remotePath: String,
+        destPath: String,
+        fileName: String,
+        knownSize: Long,
+        fileIndex: Int,
+        totalFiles: Int,
+        completedBatch: Long,
+        batchTotal: Long,
+        batchStartTime: Long
+    ): JSONObject {
         val target = normalizeRemote(remotePath)
-        val fileName = target.substringAfterLast('/')
-        val destFile = File(localDir, fileName)
+        val destFile = File(destPath)
         destFile.parentFile?.mkdirs()
 
-        var totalSize = 0L
-        try {
-            val sizeRes = sendCommand("SIZE $target")
-            if (sizeRes.code == 213) totalSize = sizeRes.message.trim().toLongOrNull() ?: 0L
-        } catch (_: Exception) {
+        var totalSize = knownSize
+        if (totalSize <= 0L) {
+            try {
+                val sizeRes = sendCommand("SIZE $target")
+                if (sizeRes.code == 213) totalSize = sizeRes.message.trim().toLongOrNull() ?: 0L
+            } catch (_: Exception) {}
         }
 
         val dataSock = openDataSocket()
@@ -405,8 +558,8 @@ class KotlinFtpClient(private val context: Context) {
             throw IllegalStateException(retr.message)
         }
 
-        val startTime = System.currentTimeMillis()
         var loaded = 0L
+        val effectiveBatchTotal = maxOf(batchTotal, completedBatch + totalSize)
         try {
             BufferedInputStream(dataSock.getInputStream()).use { input ->
                 BufferedOutputStream(FileOutputStream(destFile)).use { output ->
@@ -415,13 +568,20 @@ class KotlinFtpClient(private val context: Context) {
                     while (input.read(buf).also { r = it } != -1) {
                         output.write(buf, 0, r)
                         loaded += r
-                        val elapsed = maxOf(0.05, (System.currentTimeMillis() - startTime) / 1000.0)
+                        val batchLoaded = completedBatch + loaded
+                        val effTotal = maxOf(effectiveBatchTotal, batchLoaded)
+                        val elapsed = maxOf(0.05, (System.currentTimeMillis() - batchStartTime) / 1000.0)
                         transferJson = JSONObject().apply {
                             put("direction", "download")
                             put("fileName", fileName)
+                            put("fileIndex", fileIndex)
+                            put("totalFiles", totalFiles)
                             put("loaded", loaded)
                             put("total", if (totalSize > 0) totalSize else loaded)
-                            put("speedBps", (loaded / elapsed).toLong())
+                            put("batchLoaded", batchLoaded)
+                            put("batchTotal", effTotal)
+                            put("remainingBytes", maxOf(0L, effTotal - batchLoaded))
+                            put("speedBps", (batchLoaded / elapsed).toLong())
                         }
                     }
                     output.flush()
@@ -435,14 +595,16 @@ class KotlinFtpClient(private val context: Context) {
         return JSONObject().put("success", true).put("fileName", fileName).put("size", loaded)
     }
 
-    @Synchronized
-    fun uploadFromLocal(localPath: String, remoteDir: String): JSONObject {
-        val src = File(localPath)
-        if (!src.exists() || !src.isFile) throw IllegalArgumentException("Local file not found")
-        val normDir = normalizeRemote(remoteDir)
-        val remoteTarget = if (normDir == "/") "/${src.name}" else "$normDir/${src.name}"
+    private fun uploadOne(
+        src: File,
+        remoteTarget: String,
+        fileIndex: Int,
+        totalFiles: Int,
+        completedBatch: Long,
+        batchTotal: Long,
+        batchStartTime: Long
+    ): JSONObject {
         val totalSize = src.length()
-
         val dataSock = openDataSocket()
         val stor = sendCommand("STOR $remoteTarget")
         if (stor.code >= 400) {
@@ -450,8 +612,8 @@ class KotlinFtpClient(private val context: Context) {
             throw IllegalStateException(stor.message)
         }
 
-        val startTime = System.currentTimeMillis()
         var loaded = 0L
+        val effectiveBatchTotal = maxOf(batchTotal, completedBatch + totalSize)
         try {
             BufferedInputStream(FileInputStream(src)).use { input ->
                 BufferedOutputStream(dataSock.getOutputStream()).use { output ->
@@ -460,13 +622,20 @@ class KotlinFtpClient(private val context: Context) {
                     while (input.read(buf).also { r = it } != -1) {
                         output.write(buf, 0, r)
                         loaded += r
-                        val elapsed = maxOf(0.05, (System.currentTimeMillis() - startTime) / 1000.0)
+                        val batchLoaded = completedBatch + loaded
+                        val effTotal = maxOf(effectiveBatchTotal, batchLoaded)
+                        val elapsed = maxOf(0.05, (System.currentTimeMillis() - batchStartTime) / 1000.0)
                         transferJson = JSONObject().apply {
                             put("direction", "upload")
                             put("fileName", src.name)
+                            put("fileIndex", fileIndex)
+                            put("totalFiles", totalFiles)
                             put("loaded", loaded)
                             put("total", totalSize)
-                            put("speedBps", (loaded / elapsed).toLong())
+                            put("batchLoaded", batchLoaded)
+                            put("batchTotal", effTotal)
+                            put("remainingBytes", maxOf(0L, effTotal - batchLoaded))
+                            put("speedBps", (batchLoaded / elapsed).toLong())
                         }
                     }
                     output.flush()
@@ -478,6 +647,21 @@ class KotlinFtpClient(private val context: Context) {
             transferJson = null
         }
         return JSONObject().put("success", true).put("fileName", src.name).put("size", loaded)
+    }
+
+    @Synchronized
+    fun downloadToLocal(remotePath: String, localDir: String): JSONObject {
+        val target = normalizeRemote(remotePath)
+        val fileName = target.substringAfterLast('/')
+        return downloadOne(target, File(localDir, fileName).absolutePath, fileName, 0L, 1, 1, 0L, 0L, System.currentTimeMillis())
+    }
+
+    @Synchronized
+    fun uploadFromLocal(localPath: String, remoteDir: String): JSONObject {
+        val src = File(localPath)
+        val normDir = normalizeRemote(remoteDir)
+        val remoteTarget = if (normDir == "/") "/${src.name}" else "$normDir/${src.name}"
+        return uploadOne(src, remoteTarget, 1, 1, 0L, src.length(), System.currentTimeMillis())
     }
 
     @Synchronized

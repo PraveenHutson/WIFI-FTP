@@ -648,6 +648,17 @@ class WebServer {
         return;
       }
 
+      if (pathname === '/api/client/delete-batch' && req.method === 'POST') {
+        readJsonBody()
+          .then(b => this.ftpClient.deleteBatch(Array.isArray(b.items) ? b.items : []))
+          .then((count) => {
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ success: true, count }));
+          })
+          .catch(err => sendErr(400, err));
+        return;
+      }
+
       if (pathname === '/api/client/transfer' && req.method === 'POST') {
         readJsonBody().then(async (b) => {
           const direction = b.direction;
@@ -656,16 +667,9 @@ class WebServer {
           if (!items.length || !targetDir) {
             return sendErr(400, new Error('Source items and target directory are required'));
           }
-          const results = [];
-          for (const itemPath of items) {
-            if (direction === 'download') {
-              results.push(await this.ftpClient.downloadToLocal(itemPath, targetDir));
-            } else if (direction === 'upload') {
-              results.push(await this.ftpClient.uploadFromLocal(itemPath, targetDir));
-            }
-          }
+          const summary = await this.ftpClient.transferBatch(direction, items, targetDir);
           res.writeHead(200, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ success: true, count: results.length, results }));
+          res.end(JSON.stringify({ success: true, ...summary }));
         }).catch(err => sendErr(500, err));
         return;
       }
@@ -923,6 +927,40 @@ class WebServer {
         res.writeHead(500, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ error: err.message }));
       }
+      return;
+    }
+
+    // Web File Manager: Batch delete multiple files/folders in one request
+    if (pathname === '/api/delete-batch' && req.method === 'POST') {
+      if (this.ftpServer.readOnly) {
+        res.writeHead(403, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ error: 'Server is read-only' }));
+      }
+      let body = '';
+      req.on('data', chunk => body += chunk);
+      req.on('end', () => {
+        try {
+          const parsed = JSON.parse(body || '{}');
+          const paths = Array.isArray(parsed.paths) ? parsed.paths : [];
+          let removed = 0;
+          for (const targetPath of paths) {
+            if (targetPath && fs.existsSync(targetPath)) {
+              const isDir = fs.statSync(targetPath).isDirectory();
+              if (isDir) {
+                fs.rmSync(targetPath, { recursive: true, force: true });
+              } else {
+                fs.unlinkSync(targetPath);
+              }
+              removed++;
+            }
+          }
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ success: true, count: removed }));
+        } catch (err) {
+          res.writeHead(500, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: err.message }));
+        }
+      });
       return;
     }
 

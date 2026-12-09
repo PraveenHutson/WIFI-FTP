@@ -786,7 +786,7 @@ class FtpServer extends EventEmitter {
       }
     });
 
-    dataServer.listen(0, () => {
+    dataServer.listen(0, '0.0.0.0', () => {
       const addr = dataServer.address();
       if (!addr) return;
       client.dataServer = dataServer;
@@ -802,6 +802,7 @@ class FtpServer extends EventEmitter {
 
   openDataConnection(client, send, callback) {
     if (client.passiveMode && client.dataServer) {
+      const owningServer = client.dataServer;
       send(150, 'Opening BINARY mode data connection.');
       const doneCallback = (socket) => {
         if (socket.destroyed) {
@@ -810,12 +811,12 @@ class FtpServer extends EventEmitter {
         }
         client.dataSocket = socket;
         socket.once('close', () => {
-          if (client.dataServer) {
-            try { client.dataServer.close(); } catch (e) {}
+          try { owningServer.close(); } catch (e) {}
+          if (client.dataServer === owningServer) {
             client.dataServer = null;
+            client.pendingDataSocket = null;
+            client.onDataSocketReady = null;
           }
-          client.pendingDataSocket = null;
-          client.onDataSocketReady = null;
         });
         callback(socket);
       };

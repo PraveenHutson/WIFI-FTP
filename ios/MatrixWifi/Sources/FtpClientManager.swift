@@ -228,13 +228,57 @@ final class FtpClientManager {
         guard r2.code < 400 else { throw NSError(domain: "FtpClient", code: r2.code, userInfo: [NSLocalizedDescriptionKey: r2.message]) }
     }
 
+    func mkdirRecursive(remoteDirPath: String) {
+        guard controlFd >= 0 else { return }
+        let parts = remoteDirPath.split(separator: "/").map(String.init)
+        var cur = ""
+        for p in parts where !p.isEmpty {
+            cur += "/\(p)"
+            _ = try? sendCommand(fd: controlFd, "MKD \(cur)")
+        }
+    }
+
     func deleteItem(path: String, isDirectory: Bool) throws {
         guard controlFd >= 0 else { throw NSError(domain: "FtpClient", code: 2, userInfo: [NSLocalizedDescriptionKey: "Not connected"]) }
-        let cmd = isDirectory ? "RMD \(path)" : "DELE \(path)"
-        let resp = try sendCommand(fd: controlFd, cmd)
-        guard resp.code < 400 else {
-            throw NSError(domain: "FtpClient", code: resp.code, userInfo: [NSLocalizedDescriptionKey: resp.message])
+        if !isDirectory {
+            let resp = try sendCommand(fd: controlFd, "DELE \(path)")
+            if resp.code < 400 { return }
         }
+        if let rmd = try? sendCommand(fd: controlFd, "RMD \(path)"), rmd.code < 400 {
+            return
+        }
+        // Recursive delete for non-empty remote directories
+        let prevDir = currentRemoteDir
+        let listed = (try? list(path: path).files) ?? []
+        for child in listed {
+            let cp = (child["path"] as? String) ?? ""
+            let cDir = (child["isDirectory"] as? Bool) ?? false
+            if !cp.isEmpty {
+                try deleteItem(path: cp, isDirectory: cDir)
+            }
+        }
+        if !prevDir.isEmpty && prevDir != path {
+            _ = try? sendCommand(fd: controlFd, "CWD \(prevDir)")
+            lock.lock()
+            currentRemoteDir = prevDir
+            lock.unlock()
+        }
+        let finalResp = try sendCommand(fd: controlFd, "RMD \(path)")
+        guard finalResp.code < 400 else {
+            throw NSError(domain: "FtpClient", code: finalResp.code, userInfo: [NSLocalizedDescriptionKey: finalResp.message])
+        }
+    }
+
+    func deleteBatch(items: [[String: Any]]) throws -> Int {
+        var count = 0
+        for item in items {
+            let path = (item["path"] as? String) ?? ""
+            let isDir = (item["isDirectory"] as? Bool) ?? false
+            if path.isEmpty { continue }
+            try deleteItem(path: path, isDirectory: isDir)
+            count += 1
+        }
+        return count
     }
 
     func downloadBytes(remotePath: String) throws -> Data {
@@ -256,9 +300,10 @@ final class FtpClientManager {
         return data
     }
 
-    func transfer(direction: String, items: [String], targetDir: String, onProgressBytes: ((Int64, Bool) -> Void)? = nil) throws -> Int {
+    func transfer(direction: String, items: [Any], targetDir: String, onProgressBytes: ((Int64, Bool) -> Void)? = nil) throws -> Int {
         guard controlFd >= 0 else { throw NSError(domain: "FtpClient", code: 2, userInfo: [NSLocalizedDescriptionKey: "Not connected"]) }
-        var count = 0
+        let batchStart = Date()
+        let fm = FileManager.default
         defer {
             lock.lock()
             transferInfo = nil
@@ -266,58 +311,155 @@ final class FtpClientManager {
         }
 
         if direction == "download" {
-            for rPath in items {
-                let name = (rPath as NSString).lastPathComponent
-                let destPath = (targetDir as NSString).appendingPathComponent(name)
-                lock.lock()
-                transferInfo = ["direction": "download", "file": name, "bytes": 0]
-                lock.unlock()
+            struct DownloadEntry { let remotePath: String; let destPath: String; let name: String; let size: Int64 }
+            var plan: [DownloadEntry] = []
+            let origDir = currentRemoteDir
 
+            func walkRemote(rPath: String, isDirHint: Bool?, curLocalDir: String) {
+                let name = (rPath as NSString).lastPathComponent
+                var isDir = isDirHint ?? false
+                if isDirHint == nil {
+                    if let check = try? sendCommand(fd: controlFd, "CWD \(rPath)"), check.code < 400 {
+                        isDir = true
+                    }
+                }
+                if isDir {
+                    let subLocal = (curLocalDir as NSString).appendingPathComponent(name)
+                    try? fm.createDirectory(atPath: subLocal, withIntermediateDirectories: true)
+                    let children = (try? list(path: rPath).files) ?? []
+                    for c in children {
+                        let cp = (c["path"] as? String) ?? ""
+                        let cd = (c["isDirectory"] as? Bool) ?? false
+                        if !cp.isEmpty { walkRemote(rPath: cp, isDirHint: cd, curLocalDir: subLocal) }
+                    }
+                } else {
+                    var sz: Int64 = 0
+                    if let sr = try? sendCommand(fd: controlFd, "SIZE \(rPath)"), sr.code == 213 {
+                        sz = Int64(sr.message.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
+                    }
+                    plan.append(DownloadEntry(remotePath: rPath, destPath: (curLocalDir as NSString).appendingPathComponent(name), name: name, size: sz))
+                }
+            }
+
+            try? fm.createDirectory(atPath: targetDir, withIntermediateDirectories: true)
+            for item in items {
+                if let s = item as? String, !s.isEmpty {
+                    walkRemote(rPath: s, isDirHint: nil, curLocalDir: targetDir)
+                } else if let dict = item as? [String: Any], let p = dict["path"] as? String, !p.isEmpty {
+                    let hint = dict["isDirectory"] as? Bool
+                    walkRemote(rPath: p, isDirHint: hint, curLocalDir: targetDir)
+                }
+            }
+            if !origDir.isEmpty {
+                _ = try? sendCommand(fd: controlFd, "CWD \(origDir)")
+                lock.lock()
+                currentRemoteDir = origDir
+                lock.unlock()
+            }
+
+            let totalFiles = plan.count
+            let batchTotal = plan.reduce(Int64(0)) { $0 + $1.size }
+            var completedBatch: Int64 = 0
+            var count = 0
+
+            for (idx, entry) in plan.enumerated() {
                 let dataFd = try openPassiveDataConnection(fd: controlFd)
-                let resp = try sendCommand(fd: controlFd, "RETR \(rPath)")
+                let resp = try sendCommand(fd: controlFd, "RETR \(entry.remotePath)")
                 guard resp.code < 400 else {
                     Darwin.close(dataFd)
                     throw NSError(domain: "FtpClient", code: resp.code, userInfo: [NSLocalizedDescriptionKey: resp.message])
                 }
-                FileManager.default.createFile(atPath: destPath, contents: nil)
-                guard let fh = FileHandle(forWritingAtPath: destPath) else {
+                fm.createFile(atPath: entry.destPath, contents: nil)
+                guard let fh = FileHandle(forWritingAtPath: entry.destPath) else {
                     Darwin.close(dataFd)
-                    throw NSError(domain: "FtpClient", code: 3, userInfo: [NSLocalizedDescriptionKey: "Cannot write local file \(name)"])
+                    throw NSError(domain: "FtpClient", code: 3, userInfo: [NSLocalizedDescriptionKey: "Cannot write local file \(entry.name)"])
                 }
-                var total: Int64 = 0
+                var loaded: Int64 = 0
                 var buf = [UInt8](repeating: 0, count: 65536)
                 while true {
                     let n = Darwin.recv(dataFd, &buf, buf.count, 0)
                     if n <= 0 { break }
                     fh.write(Data(buf[0..<n]))
-                    total += Int64(n)
+                    loaded += Int64(n)
                     onProgressBytes?(Int64(n), true)
+                    let batchLoaded = completedBatch + loaded
+                    let effTotal = max(batchTotal, batchLoaded)
+                    let elapsed = max(0.05, Date().timeIntervalSince(batchStart))
                     lock.lock()
-                    transferInfo = ["direction": "download", "file": name, "bytes": total]
+                    transferInfo = [
+                        "direction": "download",
+                        "fileName": entry.name,
+                        "fileIndex": idx + 1,
+                        "totalFiles": totalFiles,
+                        "loaded": loaded,
+                        "total": entry.size > 0 ? entry.size : loaded,
+                        "batchLoaded": batchLoaded,
+                        "batchTotal": effTotal,
+                        "remainingBytes": max(Int64(0), effTotal - batchLoaded),
+                        "speedBps": Int64(Double(batchLoaded) / elapsed)
+                    ]
                     lock.unlock()
                 }
                 try? fh.close()
                 Darwin.close(dataFd)
                 _ = try? readResponse(fd: controlFd)
+                completedBatch += loaded
                 count += 1
             }
+            return max(count, items.count)
         } else {
-            for localPath in items {
-                let name = (localPath as NSString).lastPathComponent
-                let remoteDest = joinRemote(dir: targetDir, name: name)
-                guard let fh = FileHandle(forReadingAtPath: localPath) else { continue }
-                lock.lock()
-                transferInfo = ["direction": "upload", "file": name, "bytes": 0]
-                lock.unlock()
+            struct UploadEntry { let localPath: String; let remotePath: String; let name: String; let size: Int64 }
+            var plan: [UploadEntry] = []
+            var dirsToEnsure: [String] = []
 
+            func walkLocal(localPath: String, curRemote: String) {
+                var isDir: ObjCBool = false
+                guard fm.fileExists(atPath: localPath, isDirectory: &isDir) else { return }
+                let name = (localPath as NSString).lastPathComponent
+                if isDir.boolValue {
+                    let subRemote = joinRemote(dir: curRemote, name: name)
+                    if !dirsToEnsure.contains(subRemote) { dirsToEnsure.append(subRemote) }
+                    let children = (try? fm.contentsOfDirectory(atPath: localPath)) ?? []
+                    for child in children {
+                        walkLocal(localPath: (localPath as NSString).appendingPathComponent(child), curRemote: subRemote)
+                    }
+                } else {
+                    if curRemote != targetDir && !dirsToEnsure.contains(curRemote) {
+                        dirsToEnsure.append(curRemote)
+                    }
+                    let attrs = try? fm.attributesOfItem(atPath: localPath)
+                    let sz = (attrs?[.size] as? Int64) ?? 0
+                    plan.append(UploadEntry(localPath: localPath, remotePath: joinRemote(dir: curRemote, name: name), name: name, size: sz))
+                }
+            }
+
+            for item in items {
+                if let s = item as? String, !s.isEmpty {
+                    walkLocal(localPath: s, curRemote: targetDir)
+                } else if let dict = item as? [String: Any], let p = dict["path"] as? String, !p.isEmpty {
+                    walkLocal(localPath: p, curRemote: targetDir)
+                }
+            }
+
+            for d in dirsToEnsure {
+                mkdirRecursive(remoteDirPath: d)
+            }
+
+            let totalFiles = plan.count
+            let batchTotal = plan.reduce(Int64(0)) { $0 + $1.size }
+            var completedBatch: Int64 = 0
+            var count = 0
+
+            for (idx, entry) in plan.enumerated() {
+                guard let fh = FileHandle(forReadingAtPath: entry.localPath) else { continue }
                 let dataFd = try openPassiveDataConnection(fd: controlFd)
-                let resp = try sendCommand(fd: controlFd, "STOR \(remoteDest)")
+                let resp = try sendCommand(fd: controlFd, "STOR \(entry.remotePath)")
                 guard resp.code < 400 else {
                     try? fh.close()
                     Darwin.close(dataFd)
                     throw NSError(domain: "FtpClient", code: resp.code, userInfo: [NSLocalizedDescriptionKey: resp.message])
                 }
-                var total: Int64 = 0
+                var loaded: Int64 = 0
                 while true {
                     let chunk = fh.readData(ofLength: 65536)
                     if chunk.isEmpty { break }
@@ -326,19 +468,34 @@ final class FtpClientManager {
                             _ = Darwin.send(dataFd, base, chunk.count, 0)
                         }
                     }
-                    total += Int64(chunk.count)
+                    loaded += Int64(chunk.count)
                     onProgressBytes?(Int64(chunk.count), false)
+                    let batchLoaded = completedBatch + loaded
+                    let effTotal = max(batchTotal, batchLoaded)
+                    let elapsed = max(0.05, Date().timeIntervalSince(batchStart))
                     lock.lock()
-                    transferInfo = ["direction": "upload", "file": name, "bytes": total]
+                    transferInfo = [
+                        "direction": "upload",
+                        "fileName": entry.name,
+                        "fileIndex": idx + 1,
+                        "totalFiles": totalFiles,
+                        "loaded": loaded,
+                        "total": entry.size,
+                        "batchLoaded": batchLoaded,
+                        "batchTotal": effTotal,
+                        "remainingBytes": max(Int64(0), effTotal - batchLoaded),
+                        "speedBps": Int64(Double(batchLoaded) / elapsed)
+                    ]
                     lock.unlock()
                 }
                 try? fh.close()
                 Darwin.close(dataFd)
                 _ = try? readResponse(fd: controlFd)
+                completedBatch += loaded
                 count += 1
             }
+            return max(count, dirsToEnsure.count)
         }
-        return count
     }
 
     private func openTcpConnection(host: String, port: Int, timeoutSec: Int) throws -> Int32 {

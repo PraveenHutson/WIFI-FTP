@@ -454,6 +454,24 @@ class KotlinWebServer(
                     }
                 }
 
+                pathname == "/api/delete-batch" && method == "POST" -> {
+                    if (ftpServer.readOnly) {
+                        sendJson(out, 403, JSONObject().put("error", "Server is read-only"))
+                        return
+                    }
+                    val body = JSONObject(String(readRequestBody(rawIn, headers), StandardCharsets.UTF_8).ifBlank { "{}" })
+                    val paths = body.optJSONArray("paths") ?: JSONArray()
+                    var removed = 0
+                    for (i in 0 until paths.length()) {
+                        val target = File(paths.optString(i, ""))
+                        val deleted = if (target.exists()) {
+                            if (target.isDirectory) target.deleteRecursively() else target.delete()
+                        } else false
+                        if (deleted) removed++
+                    }
+                    sendJson(out, 200, JSONObject().put("success", true).put("count", removed))
+                }
+
                 pathname == "/api/delete" && method == "DELETE" -> {
                     if (ftpServer.readOnly) {
                         sendJson(out, 403, JSONObject().put("error", "Server is read-only"))
@@ -919,22 +937,19 @@ class KotlinWebServer(
                     sendJson(out, 200, JSONObject().put("success", true))
                 }
 
+                pathname == "/api/client/delete-batch" && method == "POST" -> {
+                    val body = JSONObject(String(readRequestBody(rawIn, headers), StandardCharsets.UTF_8).ifBlank { "{}" })
+                    val count = ftpClient.deleteBatch(body.optJSONArray("items") ?: JSONArray())
+                    sendJson(out, 200, JSONObject().put("success", true).put("count", count))
+                }
+
                 pathname == "/api/client/transfer" && method == "POST" -> {
                     val body = JSONObject(String(readRequestBody(rawIn, headers), StandardCharsets.UTF_8).ifBlank { "{}" })
                     val direction = body.optString("direction", "download")
                     val targetDir = body.optString("targetDir", "")
                     val items = body.optJSONArray("items") ?: JSONArray()
-                    val results = JSONArray()
-                    for (i in 0 until items.length()) {
-                        val itemPath = items.optString(i, "")
-                        if (itemPath.isBlank()) continue
-                        if (direction == "download") {
-                            results.put(ftpClient.downloadToLocal(itemPath, targetDir))
-                        } else {
-                            results.put(ftpClient.uploadFromLocal(itemPath, targetDir))
-                        }
-                    }
-                    sendJson(out, 200, JSONObject().put("success", true).put("count", results.length()).put("results", results))
+                    val summary = ftpClient.transferBatch(direction, items, targetDir)
+                    sendJson(out, 200, summary)
                 }
 
                 pathname == "/api/client/preview" && method == "GET" -> {

@@ -19,16 +19,22 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.io.RandomAccessFile
 import java.net.InetAddress
+import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.URLDecoder
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
+import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 class KotlinWebServer(
     private val context: Context,
@@ -40,6 +46,7 @@ class KotlinWebServer(
     private var serverSocket: ServerSocket? = null
     private val executor = Executors.newCachedThreadPool()
     private val sseStreams = CopyOnWriteArrayList<OutputStream>()
+    private val clipboardItems = CopyOnWriteArrayList<JSONObject>()
     private val ftpClient = KotlinFtpClient(context)
 
     @Synchronized
@@ -216,6 +223,57 @@ class KotlinWebServer(
                         })
                     }
                     sendJson(out, 200, JSONObject().put("peers", arr))
+                }
+
+                pathname == "/api/clipboard" && method == "GET" -> {
+                    val arr = JSONArray()
+                    for (it in clipboardItems) arr.put(it)
+                    val resJson = JSONObject().put("items", arr)
+                    if (clipboardItems.isNotEmpty()) resJson.put("latest", clipboardItems[0])
+                    sendJson(out, 200, resJson)
+                }
+
+                pathname == "/api/clipboard" && method == "POST" -> {
+                    val bodyStr = String(readRequestBody(rawIn, headers), StandardCharsets.UTF_8)
+                    val parsed = JSONObject(bodyStr.ifBlank { "{}" })
+                    val text = parsed.optString("text", "").trim()
+                    if (text.isEmpty()) {
+                        sendJson(out, 400, JSONObject().put("error", "Text cannot be empty"))
+                    } else {
+                        val safeText = if (text.length > 65536) text.substring(0, 65536) else text
+                        val senderDefault = if (isLocalRequest(socket)) "Host" else (socket.inetAddress?.hostAddress ?: "Peer")
+                        val sender = parsed.optString("sender", senderDefault).take(48)
+                        val timeFmt = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
+                        val item = JSONObject().apply {
+                            put("id", UUID.randomUUID().toString().take(12))
+                            put("text", safeText)
+                            put("sender", sender)
+                            put("timestamp", timeFmt)
+                        }
+                        val next = mutableListOf<JSONObject>()
+                        next.add(item)
+                        for (existing in clipboardItems) {
+                            if (existing.optString("text") != safeText && next.size < 15) {
+                                next.add(existing)
+                            }
+                        }
+                        clipboardItems.clear()
+                        clipboardItems.addAll(next)
+                        val arr = JSONArray()
+                        for (it in clipboardItems) arr.put(it)
+                        broadcastSse("clipboard", JSONObject().put("item", item).put("items", arr))
+                        sendJson(out, 200, JSONObject().put("success", true).put("item", item).put("items", arr))
+                    }
+                }
+
+                pathname == "/api/clipboard" && method == "DELETE" -> {
+                    clipboardItems.clear()
+                    broadcastSse("clipboard", JSONObject().put("items", JSONArray()))
+                    sendJson(out, 200, JSONObject().put("success", true).put("items", JSONArray()))
+                }
+
+                pathname == "/api/diagnose" && method == "GET" -> {
+                    sendJson(out, 200, buildDiagnosticsJson())
                 }
 
                 pathname == "/api/qr.svg" && method == "GET" -> {
@@ -451,6 +509,51 @@ class KotlinWebServer(
                         out.flush()
                     } else {
                         sendJson(out, 404, JSONObject().put("error", "File not found"))
+                    }
+                }
+
+                pathname == "/api/download-zip" && (method == "GET" || method == "POST") -> {
+                    val pathsJson = if (method == "GET") {
+                        JSONArray(params["paths"] ?: "[]")
+                    } else {
+                        val rawBody = String(readRequestBody(rawIn, headers), StandardCharsets.UTF_8)
+                        val ct = (headers["content-type"] ?: "").lowercase(Locale.ROOT)
+                        if (ct.contains("application/x-www-form-urlencoded")) {
+                            val form = parseQuery(rawBody)
+                            JSONArray(form["payload"] ?: form["paths"] ?: "[]")
+                        } else {
+                            JSONObject(rawBody.ifBlank { "{}" }).optJSONArray("paths") ?: JSONArray()
+                        }
+                    }
+                    val entries = collectZipEntries(pathsJson)
+                    if (entries.isEmpty()) {
+                        sendJson(out, 404, JSONObject().put("error", "No readable files found to archive"))
+                    } else {
+                        val hdr = (
+                            "HTTP/1.1 200 OK\r\n" +
+                            "Content-Type: application/zip\r\n" +
+                            "Content-Disposition: attachment; filename=\"MatrixWifi-Bundle.zip\"\r\n" +
+                            "Cache-Control: no-cache\r\n" +
+                            "Access-Control-Allow-Origin: *\r\n" +
+                            "Connection: close\r\n\r\n"
+                        ).toByteArray(StandardCharsets.UTF_8)
+                        out.write(hdr)
+                        val zipOut = ZipOutputStream(out)
+                        zipOut.setLevel(0)
+                        val buf = ByteArray(65536)
+                        for ((archiveName, file) in entries) {
+                            val entry = ZipEntry(archiveName)
+                            zipOut.putNextEntry(entry)
+                            FileInputStream(file).use { fis ->
+                                var n: Int
+                                while (fis.read(buf).also { n = it } != -1) {
+                                    zipOut.write(buf, 0, n)
+                                }
+                            }
+                            zipOut.closeEntry()
+                        }
+                        zipOut.finish()
+                        out.flush()
                     }
                 }
 
@@ -965,6 +1068,117 @@ class KotlinWebServer(
         } catch (e: Exception) {
             sendJson(out, 400, JSONObject().put("success", false).put("error", e.message ?: "Client error"))
         }
+    }
+
+    private fun isPortReachable(host: String, port: Int): Boolean {
+        if (port <= 0) return false
+        return try {
+            Socket().use { s ->
+                s.connect(InetSocketAddress(host, port), 350)
+                true
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun buildDiagnosticsJson(): JSONObject {
+        val ips = NetworkUtils.getNetworkIps().map { it.address }
+        val activeIp = ips.firstOrNull { !it.startsWith("169.254.") } ?: ips.firstOrNull()
+        val webLocalOk = isPortReachable("127.0.0.1", port)
+        val webLanOk = activeIp != null && isPortReachable(activeIp, port)
+        val ftpRunning = ftpServer.isRunning()
+        val ftpLocalOk = ftpRunning && isPortReachable("127.0.0.1", ftpServer.port)
+        val ftpLanOk = ftpRunning && activeIp != null && isPortReachable(activeIp, ftpServer.port)
+
+        val checks = JSONArray()
+        checks.put(JSONObject().apply {
+            put("id", "wifi")
+            put("title", "Local Wi-Fi / Hotspot Adapter")
+            put("status", if (activeIp != null) "pass" else "fail")
+            put("detail", if (activeIp != null) "Active IPv4 detected: $activeIp" else "No active Wi-Fi or hotspot IPv4 address found.")
+            put("tip", if (activeIp != null) "Keep both devices on the exact same Wi-Fi network or mobile hotspot." else "Connect to Wi-Fi or turn on Portable Hotspot, then diagnose again.")
+        })
+        checks.put(JSONObject().apply {
+            put("id", "web")
+            put("title", "Web Dashboard HTTP (Port $port)")
+            put("status", if (webLocalOk && (activeIp == null || webLanOk)) "pass" else "warn")
+            put("detail", if (webLocalOk) "HTTP server active${if (webLanOk) " at http://$activeIp:$port" else ""}" else "Port $port did not respond locally.")
+            put("tip", "If remote browsers cannot open http://${activeIp ?: "<IP>"}:$port, ensure router AP/Client Isolation is disabled.")
+        })
+        checks.put(JSONObject().apply {
+            put("id", "ftp")
+            put("title", "FTP Transceiver (Port ${ftpServer.port})")
+            put("status", when {
+                !ftpRunning -> "warn"
+                ftpLocalOk && (activeIp == null || ftpLanOk) -> "pass"
+                else -> "fail"
+            })
+            put("detail", when {
+                !ftpRunning -> "Server is currently in Standby mode (not started yet)."
+                ftpLocalOk -> "FTP active at ftp://${activeIp ?: "127.0.0.1"}:${ftpServer.port} (PASV ready)"
+                else -> "FTP server port ${ftpServer.port} did not respond."
+            })
+            put("tip", if (!ftpRunning) "Tap Start server on Server Hub before connecting from another device." else "If transfers stall, disable battery optimization or keep the app notification active.")
+        })
+
+        var hasFail = false
+        var hasWarn = false
+        for (i in 0 until checks.length()) {
+            when (checks.getJSONObject(i).optString("status")) {
+                "fail" -> hasFail = true
+                "warn" -> hasWarn = true
+            }
+        }
+        val overall = when {
+            hasFail -> "issue"
+            hasWarn -> "warning"
+            else -> "ok"
+        }
+        return JSONObject().apply {
+            put("overall", overall)
+            put("platform", "android")
+            put("activeIp", activeIp ?: JSONObject.NULL)
+            put("interfaces", JSONArray(ips))
+            put("webPort", port)
+            put("ftpPort", ftpServer.port)
+            put("ftpRunning", ftpRunning)
+            put("checks", checks)
+        }
+    }
+
+    private fun collectZipEntries(paths: JSONArray): List<Pair<String, File>> {
+        val result = mutableListOf<Pair<String, File>>()
+        val seen = HashSet<String>()
+        fun uniqueName(raw: String): String {
+            val clean = raw.replace('\\', '/').trimStart('/')
+            if (seen.add(clean)) return clean
+            val dot = clean.lastIndexOf('.')
+            val base = if (dot > 0) clean.substring(0, dot) else clean
+            val ext = if (dot > 0) clean.substring(dot) else ""
+            var i = 1
+            while (!seen.add("$base ($i)$ext")) i++
+            return "$base ($i)$ext"
+        }
+        fun walk(f: File, prefix: String) {
+            if (!f.exists()) return
+            if (f.isDirectory) {
+                val children = f.listFiles() ?: return
+                for (c in children) walk(c, "$prefix/${c.name}")
+            } else if (f.isFile) {
+                result.add(uniqueName(prefix) to f)
+            }
+        }
+        for (i in 0 until paths.length()) {
+            val p = paths.optString(i, "")
+            if (p.isBlank()) continue
+            val f = File(p)
+            if (f.exists()) {
+                val rootName = f.name.ifBlank { "Storage" }
+                walk(f, rootName)
+            }
+        }
+        return result
     }
 
     private fun parseQuery(query: String): Map<String, String> {

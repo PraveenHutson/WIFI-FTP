@@ -5,7 +5,41 @@ const path = require('path');
 const url = require('url');
 const os = require('os');
 const crypto = require('crypto');
+const zlib = require('zlib');
+const { spawn } = require('child_process');
 const FtpClientManager = require('./ftp-client');
+const MdnsDiscovery = require('./mdns-discovery');
+
+const CRC32_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let i = 0; i < 256; i++) {
+    let c = i;
+    for (let k = 0; k < 8; k++) {
+      c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+    }
+    table[i] = c >>> 0;
+  }
+  return table;
+})();
+
+function crc32Chunk(buf, prev = 0) {
+  if (typeof zlib.crc32 === 'function') {
+    return zlib.crc32(buf, prev) >>> 0;
+  }
+  let crc = (prev ^ 0xffffffff) >>> 0;
+  for (let i = 0; i < buf.length; i++) {
+    crc = CRC32_TABLE[(crc ^ buf[i]) & 0xff] ^ (crc >>> 8);
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function toDosTimeDate(date) {
+  const d = date instanceof Date && !isNaN(date.getTime()) ? date : new Date();
+  const year = Math.max(1980, d.getFullYear());
+  const dosTime = ((d.getHours() & 0x1f) << 11) | ((d.getMinutes() & 0x3f) << 5) | ((d.getSeconds() >> 1) & 0x1f);
+  const dosDate = (((year - 1980) & 0x7f) << 9) | (((d.getMonth() + 1) & 0x0f) << 5) | (d.getDate() & 0x1f);
+  return { dosTime, dosDate };
+}
 
 let QRCode = null;
 try {
@@ -22,6 +56,15 @@ class WebServer {
     this.sseClients = new Set();
     this.publicDir = path.resolve(__dirname, '..', 'public');
     this.ftpClient = new FtpClientManager(options.dataDir);
+    this.clipboardItems = [];
+    this.broadcast = () => {};
+    this.mdns = new MdnsDiscovery({
+      ftpPort: this.ftpServer.port,
+      webPort: this.port
+    });
+    this.mdns.on('peers', (peers) => {
+      this.broadcast('peers', { peers });
+    });
 
     // Subscribe to FTP events to stream via SSE
     this.setupFtpSubscriptions();
@@ -38,9 +81,16 @@ class WebServer {
         }
       }
     };
+    this.broadcast = broadcast;
 
-    this.ftpServer.on('started', (info) => broadcast('status', { running: true, ...info }));
-    this.ftpServer.on('stopped', () => broadcast('status', { running: false }));
+    this.ftpServer.on('started', (info) => {
+      broadcast('status', { running: true, ...info });
+      this.mdns?.startAdvertising({ ftpPort: this.ftpServer.port, webPort: this.port });
+    });
+    this.ftpServer.on('stopped', () => {
+      broadcast('status', { running: false });
+      this.mdns?.stopAdvertising();
+    });
     this.ftpServer.on('log', (log) => broadcast('log', { timestamp: new Date().toLocaleTimeString(), ...log }));
     this.ftpServer.on('client:connected', (c) => broadcast('client:connected', c));
     this.ftpServer.on('client:disconnected', (c) => broadcast('client:disconnected', c));
@@ -97,10 +147,10 @@ class WebServer {
     });
   }
 
-  isLoopbackPortInUse(port) {
+  isLoopbackPortInUse(port, host = '127.0.0.1') {
     if (!port || port <= 0) return Promise.resolve(false);
     return new Promise((resolve) => {
-      const sock = net.connect({ host: '127.0.0.1', port });
+      const sock = net.connect({ host, port });
       let settled = false;
       const done = (inUse) => {
         if (settled) return;
@@ -108,11 +158,261 @@ class WebServer {
         try { sock.destroy(); } catch (_) {}
         resolve(inUse);
       };
-      sock.setTimeout(250);
+      sock.setTimeout(350);
       sock.once('connect', () => done(true));
       sock.once('timeout', () => done(false));
       sock.once('error', () => done(false));
     });
+  }
+
+  collectZipEntries(paths) {
+    const entries = [];
+    const seenNames = new Set();
+
+    const uniqueName = (rel) => {
+      const normalized = rel.replace(/\\/g, '/').replace(/^\/+/, '');
+      if (!seenNames.has(normalized)) {
+        seenNames.add(normalized);
+        return normalized;
+      }
+      const ext = path.extname(normalized);
+      const base = ext ? normalized.slice(0, -ext.length) : normalized;
+      let idx = 1;
+      while (seenNames.has(`${base} (${idx})${ext}`)) idx++;
+      const candidate = `${base} (${idx})${ext}`;
+      seenNames.add(candidate);
+      return candidate;
+    };
+
+    const walk = (diskPath, relPrefix) => {
+      let stat;
+      try {
+        stat = fs.statSync(diskPath);
+      } catch (_) {
+        return;
+      }
+      if (stat.isDirectory()) {
+        let children = [];
+        try {
+          children = fs.readdirSync(diskPath);
+        } catch (_) {
+          return;
+        }
+        for (const child of children) {
+          walk(path.join(diskPath, child), `${relPrefix}/${child}`);
+        }
+      } else if (stat.isFile()) {
+        entries.push({
+          diskPath,
+          archiveName: uniqueName(relPrefix),
+          size: stat.size,
+          mtime: stat.mtime
+        });
+      }
+    };
+
+    for (const rawPath of paths) {
+      if (!rawPath || typeof rawPath !== 'string') continue;
+      if (!fs.existsSync(rawPath)) continue;
+      const cleanRoot = path.basename(rawPath.replace(/[\\/]+$/, '')) || 'Drive';
+      walk(rawPath, cleanRoot);
+    }
+    return entries;
+  }
+
+  computeFileCrc32(filePath) {
+    return new Promise((resolve, reject) => {
+      let crc = 0;
+      const stream = fs.createReadStream(filePath, { highWaterMark: 262144 });
+      stream.on('data', (chunk) => {
+        crc = crc32Chunk(chunk, crc);
+      });
+      stream.on('end', () => resolve(crc >>> 0));
+      stream.on('error', reject);
+    });
+  }
+
+  async streamZipArchive(targetPaths, req, res) {
+    const entries = this.collectZipEntries(targetPaths);
+    if (entries.length === 0) {
+      res.writeHead(404, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ error: 'No readable files found to archive' }));
+    }
+
+    const zipName = entries.length === 1
+      ? `${path.basename(entries[0].archiveName, path.extname(entries[0].archiveName)) || 'MatrixWifi'}.zip`
+      : 'MatrixWifi-Bundle.zip';
+
+    res.writeHead(200, {
+      'Content-Type': 'application/zip',
+      'Content-Disposition': `attachment; filename="${zipName.replace(/"/g, '')}"`,
+      'Cache-Control': 'no-cache'
+    });
+
+    let aborted = false;
+    res.on('close', () => {
+      if (!res.writableFinished) aborted = true;
+    });
+
+    const writeBuf = (buf) => new Promise((resolve) => {
+      if (aborted || res.destroyed) return resolve();
+      if (res.write(buf)) return resolve();
+      res.once('drain', resolve);
+    });
+
+    let offset = 0;
+    const centralRecords = [];
+
+    for (const entry of entries) {
+      if (aborted || res.destroyed) break;
+      const crc = await this.computeFileCrc32(entry.diskPath);
+      const nameBuf = Buffer.from(entry.archiveName, 'utf8');
+      const { dosTime, dosDate } = toDosTimeDate(entry.mtime);
+
+      const lfh = Buffer.alloc(30);
+      lfh.writeUInt32LE(0x04034b50, 0);
+      lfh.writeUInt16LE(20, 4);        // version needed 2.0
+      lfh.writeUInt16LE(0x0800, 6);    // UTF-8 filename flag
+      lfh.writeUInt16LE(0, 8);         // Store (no compression)
+      lfh.writeUInt16LE(dosTime, 10);
+      lfh.writeUInt16LE(dosDate, 12);
+      lfh.writeUInt32LE(crc >>> 0, 14);
+      lfh.writeUInt32LE(entry.size >>> 0, 18);
+      lfh.writeUInt32LE(entry.size >>> 0, 22);
+      lfh.writeUInt16LE(nameBuf.length, 26);
+      lfh.writeUInt16LE(0, 28);
+
+      const entryOffset = offset;
+      await writeBuf(lfh);
+      await writeBuf(nameBuf);
+      offset += lfh.length + nameBuf.length;
+
+      const rs = fs.createReadStream(entry.diskPath, { highWaterMark: 262144 });
+      for await (const chunk of rs) {
+        if (aborted || res.destroyed) {
+          rs.destroy();
+          break;
+        }
+        await writeBuf(chunk);
+      }
+      offset += entry.size;
+
+      centralRecords.push({
+        nameBuf,
+        crc: crc >>> 0,
+        size: entry.size >>> 0,
+        offset: entryOffset >>> 0,
+        dosTime,
+        dosDate
+      });
+    }
+
+    if (aborted || res.destroyed) {
+      if (!res.destroyed) res.end();
+      return;
+    }
+
+    const cdStart = offset;
+    let cdSize = 0;
+    for (const rec of centralRecords) {
+      const cdfh = Buffer.alloc(46);
+      cdfh.writeUInt32LE(0x02014b50, 0);
+      cdfh.writeUInt16LE(20, 4);
+      cdfh.writeUInt16LE(20, 6);
+      cdfh.writeUInt16LE(0x0800, 8);
+      cdfh.writeUInt16LE(0, 10);
+      cdfh.writeUInt16LE(rec.dosTime, 12);
+      cdfh.writeUInt16LE(rec.dosDate, 14);
+      cdfh.writeUInt32LE(rec.crc, 16);
+      cdfh.writeUInt32LE(rec.size, 20);
+      cdfh.writeUInt32LE(rec.size, 24);
+      cdfh.writeUInt16LE(rec.nameBuf.length, 28);
+      cdfh.writeUInt16LE(0, 30);
+      cdfh.writeUInt16LE(0, 32);
+      cdfh.writeUInt16LE(0, 34);
+      cdfh.writeUInt16LE(0, 36);
+      cdfh.writeUInt32LE(0, 38);
+      cdfh.writeUInt32LE(rec.offset, 42);
+      await writeBuf(cdfh);
+      await writeBuf(rec.nameBuf);
+      cdSize += cdfh.length + rec.nameBuf.length;
+    }
+
+    const eocd = Buffer.alloc(22);
+    eocd.writeUInt32LE(0x06054b50, 0);
+    eocd.writeUInt16LE(0, 4);
+    eocd.writeUInt16LE(0, 6);
+    eocd.writeUInt16LE(centralRecords.length, 8);
+    eocd.writeUInt16LE(centralRecords.length, 10);
+    eocd.writeUInt32LE(cdSize >>> 0, 12);
+    eocd.writeUInt32LE(cdStart >>> 0, 16);
+    eocd.writeUInt16LE(0, 20);
+    await writeBuf(eocd);
+    res.end();
+  }
+
+  async runDiagnostics() {
+    const status = this.ftpServer.getStatus();
+    const rawIps = status.ips || [];
+    const interfaces = rawIps.map(item => (typeof item === 'string' ? item : item?.address)).filter(Boolean);
+    const activeIp = interfaces.find(ip => !ip.startsWith('169.254.')) || interfaces[0] || null;
+    const webLocalOk = await this.isLoopbackPortInUse(this.port, '127.0.0.1');
+    const webLanOk = activeIp ? await this.isLoopbackPortInUse(this.port, activeIp) : false;
+    const ftpLocalOk = status.isRunning ? await this.isLoopbackPortInUse(status.port, '127.0.0.1') : false;
+    const ftpLanOk = (status.isRunning && activeIp) ? await this.isLoopbackPortInUse(status.port, activeIp) : false;
+
+    const checks = [
+      {
+        id: 'wifi',
+        title: 'Local Wi-Fi / LAN Adapter',
+        status: activeIp ? 'pass' : 'fail',
+        detail: activeIp
+          ? `Active IPv4 detected: ${activeIp}${interfaces.length > 1 ? ` (${interfaces.length} adapters)` : ''}`
+          : 'No active Wi-Fi or Ethernet IPv4 address found (only loopback).',
+        tip: activeIp
+          ? 'Make sure the other phone or PC is connected to the exact same Wi-Fi network or mobile hotspot.'
+          : 'Connect this device to Wi-Fi or enable your mobile hotspot, then run Diagnose again.'
+      },
+      {
+        id: 'web',
+        title: `Web Dashboard HTTP (Port ${this.port})`,
+        status: webLocalOk && (!activeIp || webLanOk) ? 'pass' : 'warn',
+        detail: webLocalOk
+          ? `Listening locally${webLanOk ? ` and reachable at http://${activeIp}:${this.port}` : ' (LAN bind unverified)'}`
+          : `Port ${this.port} did not respond on local loopback.`,
+        tip: process.platform === 'win32'
+          ? `If your phone cannot open http://${activeIp || '<IP>'}:${this.port}, allow this app through Windows Defender Firewall for Private Networks.`
+          : `Ensure no firewall blocks incoming TCP port ${this.port} on local Wi-Fi.`
+      },
+      {
+        id: 'ftp',
+        title: `FTP Transceiver (Port ${status.port})`,
+        status: !status.isRunning ? 'warn' : (ftpLocalOk && (!activeIp || ftpLanOk) ? 'pass' : 'fail'),
+        detail: !status.isRunning
+          ? 'Server is currently in Standby mode (not started yet).'
+          : (ftpLocalOk ? `FTP active at ftp://${activeIp || '127.0.0.1'}:${status.port} (PASV ready)` : `FTP flagged running but port ${status.port} did not respond.`),
+        tip: !status.isRunning
+          ? 'Click "Start server" on Server Hub before connecting from File Explorer or another phone.'
+          : (process.platform === 'win32'
+            ? 'If File Explorer or phone hangs while listing folders, disable AP/Client Isolation on your router or switch to a Private Wi-Fi profile.'
+            : 'If directory listing stalls, check that passive high ports are not blocked by a local firewall.')
+      }
+    ];
+
+    const hasFail = checks.some(c => c.status === 'fail');
+    const hasWarn = checks.some(c => c.status === 'warn');
+
+    return {
+      overall: hasFail ? 'issue' : (hasWarn ? 'warning' : 'ok'),
+      platform: process.platform,
+      activeIp,
+      interfaces,
+      webPort: this.port,
+      ftpPort: status.port,
+      ftpRunning: status.isRunning,
+      checks,
+      checkedAt: new Date().toISOString()
+    };
   }
 
   probeRemoteHttpStatus(host, candidatePorts = [8080, 8081]) {
@@ -198,6 +498,8 @@ class WebServer {
         if (addr && typeof addr === 'object' && addr.port) {
           this.port = addr.port;
         }
+        this.mdns.webPort = this.port;
+        this.mdns.start().catch(() => {});
         resolve(this.port);
       });
     });
@@ -218,6 +520,7 @@ class WebServer {
 
   stop() {
     return new Promise((resolve) => {
+      try { this.mdns?.stop(); } catch (_) {}
       for (const client of this.sseClients) {
         try { client.end(); } catch (e) {}
       }
@@ -228,6 +531,19 @@ class WebServer {
         resolve();
       }
     });
+  }
+
+  openFtpInNativeExplorer(targetUrl) {
+    if (process.platform === 'win32') {
+      const child = spawn('explorer.exe', [targetUrl], { detached: true, stdio: 'ignore', shell: false });
+      child.unref();
+    } else if (process.platform === 'darwin') {
+      const child = spawn('open', [targetUrl], { detached: true, stdio: 'ignore', shell: false });
+      child.unref();
+    } else {
+      const child = spawn('xdg-open', [targetUrl], { detached: true, stdio: 'ignore', shell: false });
+      child.unref();
+    }
   }
 
   isLocalRequest(req) {
@@ -306,6 +622,7 @@ class WebServer {
       const authorized = this.isAuthorized(req, parsedUrl);
       const status = this.ftpServer.getStatus();
       status.webPort = this.port;
+      status.platform = process.platform;
       status.hasPassword = Boolean(this.ftpServer.password && this.ftpServer.password.length > 0);
       status.authRequired = !authorized;
       status.isLocal = this.isLocalRequest(req);
@@ -471,10 +788,168 @@ class WebServer {
       }));
     }
 
-    // Nearby Mobile Peers Endpoint (used when running on Android NSD)
+    // Nearby Devices Endpoint (Desktop mDNS + Mobile NSD/Bonjour interoperability)
     if (pathname === '/api/peers' && req.method === 'GET') {
+      if (parsedUrl.searchParams.get('refresh') === '1') {
+        this.mdns?.sendQuery();
+      }
+      const peers = this.mdns ? this.mdns.getPeers() : [];
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      return res.end(JSON.stringify({ peers: [] }));
+      return res.end(JSON.stringify({ peers }));
+    }
+
+    // Open Self or Connected Remote FTP in Windows File Explorer / macOS Finder
+    if (pathname === '/api/open-explorer' && req.method === 'POST') {
+      if (!this.isLocalRequest(req)) {
+        res.writeHead(403, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ error: 'Only available on the local desktop host' }));
+      }
+      let body = '';
+      req.on('data', chunk => { if (body.length < 32768) body += chunk; });
+      req.on('end', async () => {
+        try {
+          const parsed = JSON.parse(body || '{}');
+          const mode = parsed.target === 'remote' ? 'remote' : 'self';
+          let targetUrl = '';
+          if (mode === 'self') {
+            if (!this.ftpServer.isRunning) {
+              await this.ftpServer.start();
+            }
+            const creds = (!this.ftpServer.anonymous && this.ftpServer.user)
+              ? `${encodeURIComponent(this.ftpServer.user)}:${encodeURIComponent(this.ftpServer.password || '')}@`
+              : '';
+            targetUrl = `ftp://${creds}127.0.0.1:${this.ftpServer.port}/`;
+          } else {
+            const cfg = this.ftpClient?.config || {};
+            const host = String(parsed.host || cfg.host || '').trim();
+            const port = parseInt(parsed.port || cfg.port, 10) || 2121;
+            const user = String(parsed.user || cfg.user || 'anonymous').trim();
+            const pass = String(parsed.password !== undefined ? parsed.password : (cfg.password || ''));
+            if (!host) {
+              res.writeHead(400, { 'Content-Type': 'application/json' });
+              return res.end(JSON.stringify({ error: 'No remote FTP host specified or connected' }));
+            }
+            const creds = (user && user.toLowerCase() !== 'anonymous')
+              ? `${encodeURIComponent(user)}:${encodeURIComponent(pass)}@`
+              : '';
+            targetUrl = `ftp://${creds}${host}:${port}/`;
+          }
+          this.openFtpInNativeExplorer(targetUrl);
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ success: true, url: targetUrl.replace(/\/\/[^@]+@/, '//***@') }));
+        } catch (err) {
+          res.writeHead(500, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ error: err.message }));
+        }
+      });
+      return;
+    }
+
+    // Wi-Fi Clipboard & Quick Text/Link Sync
+    if (pathname === '/api/clipboard') {
+      if (req.method === 'GET') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ items: this.clipboardItems, latest: this.clipboardItems[0] || null }));
+      }
+      if (req.method === 'POST') {
+        let body = '';
+        req.on('data', chunk => { if (body.length < 131072) body += chunk; });
+        req.on('end', () => {
+          try {
+            const parsed = JSON.parse(body || '{}');
+            const text = String(parsed.text || '').trim();
+            if (!text) {
+              res.writeHead(400, { 'Content-Type': 'application/json' });
+              return res.end(JSON.stringify({ error: 'Text cannot be empty' }));
+            }
+            const senderIp = (req.socket?.remoteAddress || '').replace(/^::ffff:/, '') || 'local';
+            const item = {
+              id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+              text: text.slice(0, 65536),
+              sender: String(parsed.sender || (this.isLocalRequest(req) ? 'Host' : senderIp)).slice(0, 48),
+              timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+            };
+            this.clipboardItems = [item, ...this.clipboardItems.filter(x => x.text !== item.text)].slice(0, 15);
+            this.broadcast('clipboard', { item, items: this.clipboardItems });
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            return res.end(JSON.stringify({ success: true, item, items: this.clipboardItems }));
+          } catch (err) {
+            res.writeHead(400, { 'Content-Type': 'application/json' });
+            return res.end(JSON.stringify({ error: err.message }));
+          }
+        });
+        return;
+      }
+      if (req.method === 'DELETE') {
+        this.clipboardItems = [];
+        this.broadcast('clipboard', { item: null, items: [] });
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ success: true, items: [] }));
+      }
+    }
+
+    // Connection & Firewall Diagnostics
+    if (pathname === '/api/diagnose' && req.method === 'GET') {
+      this.runDiagnostics()
+        .then((report) => {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify(report));
+        })
+        .catch((err) => {
+          res.writeHead(500, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: err.message }));
+        });
+      return;
+    }
+
+    // Download Selected Files & Folders as a Single ZIP Archive
+    if (pathname === '/api/download-zip' && (req.method === 'GET' || req.method === 'POST')) {
+      const handlePaths = (paths) => {
+        if (!Array.isArray(paths) || paths.length === 0) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ error: 'No files or folders selected' }));
+        }
+        this.streamZipArchive(paths, req, res).catch((err) => {
+          if (!res.headersSent) {
+            res.writeHead(500, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: err.message }));
+          } else if (!res.destroyed) {
+            res.destroy();
+          }
+        });
+      };
+
+      if (req.method === 'GET') {
+        try {
+          const raw = parsedUrl.searchParams.get('paths') || '[]';
+          handlePaths(JSON.parse(raw));
+        } catch (err) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'Invalid paths parameter' }));
+        }
+        return;
+      }
+
+      let body = '';
+      req.on('data', chunk => { if (body.length < 1048576) body += chunk; });
+      req.on('end', () => {
+        try {
+          const ct = (req.headers['content-type'] || '').toLowerCase();
+          let paths = [];
+          if (ct.includes('application/x-www-form-urlencoded')) {
+            const params = new URLSearchParams(body);
+            paths = JSON.parse(params.get('payload') || params.get('paths') || '[]');
+          } else {
+            const parsed = JSON.parse(body || '{}');
+            paths = parsed.paths || [];
+          }
+          handlePaths(paths);
+        } catch (err) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: err.message }));
+        }
+      });
+      return;
     }
 
     // --- FTP / FTPS CLIENT ROUTES (com.litesapp.ftpclient dual-pane bridge) ---

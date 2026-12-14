@@ -1,21 +1,33 @@
-const { app, BrowserWindow, dialog, shell, Menu, session } = require('electron');
+const { app, BrowserWindow, dialog, shell, Menu, Tray, nativeImage, session } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { startServices, stopServices } = require('../server/index');
 
 let mainWindow = null;
+let tray = null;
+let trayTimer = null;
 let runningServices = null;
 let isQuitting = false;
+let hasShownTrayHint = false;
+
+function showOrCreateMainWindow() {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    if (!mainWindow.isVisible()) mainWindow.show();
+    mainWindow.focus();
+    return;
+  }
+  if (runningServices) {
+    createWindow(runningServices.webServer.port);
+  }
+}
 
 const gotTheLock = app.requestSingleInstanceLock();
 if (!gotTheLock) {
   app.quit();
 } else {
   app.on('second-instance', () => {
-    if (mainWindow) {
-      if (mainWindow.isMinimized()) mainWindow.restore();
-      mainWindow.focus();
-    }
+    showOrCreateMainWindow();
   });
 }
 
@@ -84,11 +96,118 @@ function createWindow(webPort) {
     return { action: 'deny' };
   });
 
+  mainWindow.on('close', (event) => {
+    if (!isQuitting && tray) {
+      event.preventDefault();
+      mainWindow.hide();
+      if (!hasShownTrayHint && process.platform === 'win32' && typeof tray.displayBalloon === 'function') {
+        hasShownTrayHint = true;
+        try {
+          tray.displayBalloon({
+            title: 'MatrixWifi-Server&Client',
+            content: 'Running in background. Click the tray icon to reopen or quit.'
+          });
+        } catch (_) {}
+      }
+    }
+  });
+
   mainWindow.on('closed', () => {
     mainWindow = null;
   });
 
   mainWindow.loadURL(`http://127.0.0.1:${webPort}/`);
+}
+
+function createTrayIcon() {
+  const iconPath = path.join(__dirname, '..', 'build', 'icon.png');
+  if (fs.existsSync(iconPath)) {
+    const img = nativeImage.createFromPath(iconPath);
+    if (!img.isEmpty()) {
+      return img.resize({ width: 16, height: 16 });
+    }
+  }
+  return nativeImage.createEmpty();
+}
+
+function updateTrayState() {
+  if (!tray || !runningServices) return;
+  const ftpStatus = runningServices.ftpServer?.getStatus?.() || {};
+  const transfer = runningServices.webServer?.ftpClient?.getStatus?.()?.transfer;
+  const isRunning = Boolean(ftpStatus.isRunning);
+  const clientCount = Array.isArray(ftpStatus.activeClients) ? ftpStatus.activeClients.length : 0;
+  const webUrl = `http://${runningServices.primaryIp || '127.0.0.1'}:${runningServices.webServer?.port || 8080}`;
+
+  let statusLabel = isRunning
+    ? `FTP Running (Port ${ftpStatus.port || 2121}) • ${clientCount} client${clientCount === 1 ? '' : 's'}`
+    : 'FTP Standby';
+
+  if (transfer && transfer.totalFiles) {
+    const pct = transfer.batchTotal > 0
+      ? Math.round((transfer.batchLoaded / transfer.batchTotal) * 100)
+      : 0;
+    statusLabel = `${transfer.direction === 'upload' ? 'Uploading' : 'Downloading'} ${transfer.fileIndex}/${transfer.totalFiles} (${pct}%)`;
+  }
+
+  tray.setToolTip(`MatrixWifi-Server&Client — ${statusLabel}`);
+
+  const contextMenu = Menu.buildFromTemplate([
+    { label: statusLabel, enabled: false },
+    { label: `Web: ${webUrl}`, enabled: false },
+    { type: 'separator' },
+    {
+      label: 'Open Dashboard',
+      click: () => showOrCreateMainWindow()
+    },
+    {
+      label: isRunning ? 'Stop FTP Server' : 'Start FTP Server',
+      click: async () => {
+        try {
+          if (runningServices.ftpServer.isRunning) {
+            await runningServices.ftpServer.stop();
+          } else {
+            await runningServices.ftpServer.start();
+          }
+        } catch (_) {}
+        updateTrayState();
+      }
+    },
+    {
+      label: 'Open Shared Folder',
+      click: () => {
+        if (runningServices?.sharedDir) {
+          shell.openPath(runningServices.sharedDir);
+        }
+      }
+    },
+    { type: 'separator' },
+    {
+      label: 'Quit MatrixWifi',
+      click: () => {
+        isQuitting = true;
+        app.quit();
+      }
+    }
+  ]);
+
+  tray.setContextMenu(contextMenu);
+}
+
+function setupTray() {
+  if (tray) return;
+  tray = new Tray(createTrayIcon());
+  tray.on('click', () => showOrCreateMainWindow());
+  tray.on('double-click', () => showOrCreateMainWindow());
+
+  const ftpServer = runningServices?.ftpServer;
+  if (ftpServer) {
+    ['started', 'stopped', 'client:connected', 'client:disconnected'].forEach((evt) => {
+      ftpServer.on(evt, updateTrayState);
+    });
+  }
+
+  updateTrayState();
+  trayTimer = setInterval(updateTrayState, 2500);
 }
 
 app.whenReady().then(async () => {
@@ -110,6 +229,7 @@ app.whenReady().then(async () => {
   try {
     runningServices = await startBackendWithFallback();
     createWindow(runningServices.webServer.port);
+    setupTray();
   } catch (err) {
     dialog.showErrorBox(
       'MatrixWifi-Server&Client Startup Error',
@@ -120,24 +240,31 @@ app.whenReady().then(async () => {
 });
 
 app.on('activate', () => {
-  if (BrowserWindow.getAllWindows().length === 0 && runningServices) {
-    createWindow(runningServices.webServer.port);
-  }
+  showOrCreateMainWindow();
 });
 
 app.on('before-quit', async (event) => {
-  if (isQuitting) return;
+  if (isQuitting && !runningServices) return;
   isQuitting = true;
+  if (trayTimer) {
+    clearInterval(trayTimer);
+    trayTimer = null;
+  }
   if (runningServices) {
     event.preventDefault();
     await stopServices(runningServices);
     runningServices = null;
+    if (tray) {
+      tray.destroy();
+      tray = null;
+    }
     app.quit();
   }
 });
 
 app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') {
+  // Keep running in the tray unless the user explicitly quits from Tray/App menu
+  if (!tray && process.platform !== 'darwin') {
     app.quit();
   }
 });

@@ -142,6 +142,17 @@ const { useState, useEffect, useRef } = React;
           <path strokeLinecap="round" d="M6 6l12 12M18 6L6 18" />
         </svg>
       ),
+      Clipboard: ({ className = "w-4 h-4" }) => (
+        <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.6}>
+          <rect x="6" y="4.5" width="12" height="16" rx="2" />
+          <path strokeLinecap="round" d="M9.5 4.5V3.5A1.5 1.5 0 0111 2h2a1.5 1.5 0 011.5 1.5v1M9 10h6M9 14h4" />
+        </svg>
+      ),
+      Pulse: ({ className = "w-4 h-4" }) => (
+        <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.6}>
+          <path strokeLinecap="round" strokeLinejoin="round" d="M3 12h4l2.5-6 4 12 2.5-6H21" />
+        </svg>
+      ),
       Grid: ({ className = "w-4 h-4" }) => (
         <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.6}>
           <rect x="4" y="4" width="6.5" height="6.5" rx="1.5" />
@@ -229,9 +240,17 @@ const { useState, useEffect, useRef } = React;
       const [loginForm, setLoginForm] = useState({ user: 'admin', password: '' });
       const [loginError, setLoginError] = useState('');
       // FTP Client Dual-Pane States (com.litesapp.ftpclient reference)
-      const [clientForm, setClientForm] = useState({ name: '', protocol: 'ftp', host: '', port: 2121, user: 'anonymous', password: '' });
+      const [clientForm, setClientForm] = useState({ name: '', protocol: 'ftp', host: '', port: 2121, user: 'anonymous', password: '', icon: 'laptop' });
       const [clientStatus, setClientStatus] = useState({ connected: false, host: null, port: null, protocol: 'ftp', user: null, currentDir: '/', transfer: null });
       const [clientProfiles, setClientProfiles] = useState([]);
+      const [lastPeer, setLastPeer] = useState(() => {
+        try {
+          const raw = localStorage.getItem('matrixwifi_last_peer');
+          return raw ? JSON.parse(raw) : null;
+        } catch (_) {
+          return null;
+        }
+      });
       const [clientConnecting, setClientConnecting] = useState(false);
       const [clientTransferBusy, setClientTransferBusy] = useState(false);
       const [remoteFiles, setRemoteFiles] = useState([]);
@@ -256,6 +275,13 @@ const { useState, useEffect, useRef } = React;
       const [sharedQueueDir, setSharedQueueDir] = useState('');
       const [remoteStandbyHint, setRemoteStandbyHint] = useState(null);
       const sharedQueueDirRef = useRef('');
+      const [clipboardItems, setClipboardItems] = useState([]);
+      const [clipboardInput, setClipboardInput] = useState('');
+      const [clipboardSending, setClipboardSending] = useState(false);
+      const [clipboardCopiedId, setClipboardCopiedId] = useState('');
+      const [diagOpen, setDiagOpen] = useState(false);
+      const [diagLoading, setDiagLoading] = useState(false);
+      const [diagReport, setDiagReport] = useState(null);
       const [settings, setSettings] = useState({
         port: 2121,
         user: 'admin',
@@ -409,12 +435,27 @@ const { useState, useEffect, useRef } = React;
         }
 
         fetchStatus();
+        fetchClipboard();
         const statusTimer = setInterval(fetchStatus, 5000);
         const sse = new EventSource('/api/events');
 
         sse.addEventListener('status', (e) => {
           const data = JSON.parse(e.data);
           setStatus(prev => prev ? ({ ...prev, isRunning: data.running }) : null);
+        });
+
+        sse.addEventListener('clipboard', (e) => {
+          try {
+            const data = JSON.parse(e.data);
+            if (Array.isArray(data.items)) setClipboardItems(data.items);
+          } catch (_) {}
+        });
+
+        sse.addEventListener('peers', (e) => {
+          try {
+            const data = JSON.parse(e.data);
+            if (Array.isArray(data.peers)) setPeers(data.peers);
+          } catch (_) {}
         });
 
         sse.addEventListener('log', (e) => {
@@ -554,6 +595,18 @@ const { useState, useEffect, useRef } = React;
               setClientForm(prev => ({ ...prev, port: data.resolvedPort }));
             }
             const usedPort = data.resolvedPort || cfg.port;
+            const remembered = {
+              name: cfg.name || cfg.host,
+              protocol: cfg.protocol || 'ftp',
+              host: cfg.host,
+              port: parseInt(usedPort, 10) || 2121,
+              user: cfg.user || 'anonymous',
+              password: cfg.password || '',
+              icon: cfg.icon || (/iphone|ipad|android|phone|pixel|galaxy/i.test(cfg.name || '') ? 'phone' : 'laptop'),
+              connectedAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+            };
+            setLastPeer(remembered);
+            try { localStorage.setItem('matrixwifi_last_peer', JSON.stringify(remembered)); } catch (_) {}
             showToast(`Connected to ${cfg.host}:${usedPort}`, 'success');
             fetchRemoteFiles(cfg.initialDir || '/');
           } else {
@@ -956,6 +1009,64 @@ const { useState, useEffect, useRef } = React;
           stopQrCamera();
         };
       }, [qrScanOpen, activeTab]);
+
+      const refreshPeers = async (showNotice = false) => {
+        try {
+          const res = await fetch('/api/peers?refresh=1');
+          if (res.ok) {
+            const data = await res.json();
+            if (Array.isArray(data.peers)) setPeers(data.peers);
+            if (showNotice) {
+              showToast(
+                data.peers?.length ? `Found ${data.peers.length} nearby device(s)` : 'Scanning Wi-Fi for nearby MatrixWifi devices...',
+                'info'
+              );
+            }
+          }
+        } catch (_) {}
+      };
+
+      const isDesktopLocalHost = Boolean(status?.isLocal && status?.platform && status.platform !== 'android' && status.platform !== 'ios');
+      const nativeExplorerLabel = status?.platform === 'darwin' ? 'Open in Finder' : 'Open in File Explorer';
+
+      const openInNativeExplorer = async (mode = 'self') => {
+        try {
+          const payload = mode === 'remote'
+            ? {
+                target: 'remote',
+                host: clientStatus.host || clientForm.host,
+                port: clientStatus.port || clientForm.port,
+                user: clientStatus.user || clientForm.user,
+                password: clientForm.password
+              }
+            : { target: 'self' };
+          const res = await fetch('/api/open-explorer', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+          });
+          const data = await res.json();
+          if (res.ok && data.success) {
+            showToast(`Launching ${status?.platform === 'darwin' ? 'Finder' : 'File Explorer'} (${data.url})`, 'success');
+            if (mode === 'self') fetchStatus();
+          } else {
+            showToast(data.error || 'Could not launch File Explorer', 'error');
+          }
+        } catch (err) {
+          showToast(err.message || 'Could not launch File Explorer', 'error');
+        }
+      };
+
+      const renderDeviceIcon = (iconType, nameHint = '', className = 'w-4 h-4') => {
+        const resolved = iconType || (/iphone|ipad|ios|android|phone|pixel|galaxy|redmi|oneplus/i.test(nameHint) ? 'phone' : 'laptop');
+        if (resolved === 'phone' || resolved === 'android' || resolved === 'ios') {
+          return <Icons.Phone className={className} />;
+        }
+        if (resolved === 'server') {
+          return <Icons.Drive className={className} />;
+        }
+        return <Icons.Laptop className={className} />;
+      };
 
       const disconnectFtpClient = async () => {
         try {
@@ -1465,28 +1576,130 @@ const { useState, useEffect, useRef } = React;
         document.body.removeChild(a);
       };
 
+      const fetchClipboard = async () => {
+        try {
+          const res = await fetch('/api/clipboard');
+          if (res.ok) {
+            const data = await res.json();
+            if (Array.isArray(data.items)) setClipboardItems(data.items);
+          }
+        } catch (_) {}
+      };
+
+      const sendClipboardText = async (overrideText) => {
+        const text = (overrideText !== undefined ? overrideText : clipboardInput).trim();
+        if (!text) return;
+        setClipboardSending(true);
+        try {
+          const sender = status?.isLocal ? 'This Device' : 'Browser Peer';
+          const res = await fetch('/api/clipboard', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ text, sender })
+          });
+          const data = await res.json();
+          if (res.ok && data.success) {
+            if (Array.isArray(data.items)) setClipboardItems(data.items);
+            if (overrideText === undefined) setClipboardInput('');
+            showToast('Sent to Wi-Fi Clipboard', 'success');
+          } else {
+            showToast(data.error || 'Could not send text', 'error');
+          }
+        } catch (err) {
+          showToast(err.message || 'Clipboard sync failed', 'error');
+        } finally {
+          setClipboardSending(false);
+        }
+      };
+
+      const pasteAndSendClipboard = async () => {
+        try {
+          if (!navigator.clipboard?.readText) {
+            showToast('Paste directly into the box and click Send.', 'info');
+            return;
+          }
+          const text = await navigator.clipboard.readText();
+          if (!text || !text.trim()) {
+            showToast('System clipboard is empty.', 'info');
+            return;
+          }
+          setClipboardInput(text);
+          await sendClipboardText(text);
+        } catch (_) {
+          showToast('Clipboard read blocked by browser — paste into the box manually.', 'info');
+        }
+      };
+
+      const clearClipboard = async () => {
+        try {
+          await fetch('/api/clipboard', { method: 'DELETE' });
+          setClipboardItems([]);
+          showToast('Wi-Fi clipboard cleared', 'info');
+        } catch (_) {}
+      };
+
+      const copyClipboardItem = async (item) => {
+        try {
+          await copyText(item.text, `clip-${item.id}`);
+          setClipboardCopiedId(item.id);
+          setTimeout(() => setClipboardCopiedId(''), 1800);
+        } catch (_) {}
+      };
+
+      const runDiagnostics = async () => {
+        setDiagOpen(true);
+        setDiagLoading(true);
+        try {
+          const res = await fetch('/api/diagnose');
+          const data = await res.json();
+          if (res.ok) {
+            setDiagReport(data);
+          } else {
+            showToast(data.error || 'Diagnostic failed', 'error');
+          }
+        } catch (err) {
+          showToast(err.message || 'Diagnostic failed', 'error');
+        } finally {
+          setDiagLoading(false);
+        }
+      };
+
       const downloadSelectedFiles = () => {
         if (selectedFiles.length === 0) return;
-        const fileTargets = selectedFiles.filter(p => {
-          const entry = files.find(f => f.path === p);
-          return entry && !entry.isDirectory;
-        });
-        if (fileTargets.length === 0) {
-          showToast('Use the FTP Client tab to transfer entire folders.', 'info');
+        const selectedEntries = selectedFiles
+          .map(p => files.find(f => f.path === p))
+          .filter(Boolean);
+        const hasFolder = selectedEntries.some(e => e.isDirectory);
+        if (selectedFiles.length === 1 && !hasFolder) {
+          showToast(`Downloading ${selectedEntries[0]?.name || 'file'}...`, 'success');
+          triggerDownloadUrl(selectedFiles[0]);
           return;
         }
-        if (fileTargets.length < selectedFiles.length) {
-          showToast(`Downloading ${fileTargets.length} file(s) (use FTP Client for folders)`, 'info');
+        showToast(`Preparing ZIP archive for ${selectedFiles.length} item${selectedFiles.length > 1 ? 's' : ''}...`, 'success');
+        const payload = JSON.stringify(selectedFiles);
+        const encoded = encodeURIComponent(payload);
+        if (encoded.length <= 1600) {
+          const a = document.createElement('a');
+          a.href = `/api/download-zip?paths=${encoded}`;
+          a.download = 'MatrixWifi-Bundle.zip';
+          a.style.display = 'none';
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
         } else {
-          showToast(`Starting download of ${fileTargets.length} file${fileTargets.length > 1 ? 's' : ''}...`, 'success');
+          const form = document.createElement('form');
+          form.method = 'POST';
+          form.action = '/api/download-zip';
+          form.style.display = 'none';
+          const input = document.createElement('input');
+          input.type = 'hidden';
+          input.name = 'payload';
+          input.value = payload;
+          form.appendChild(input);
+          document.body.appendChild(form);
+          form.submit();
+          document.body.removeChild(form);
         }
-        fileTargets.forEach((filePath, idx) => {
-          if (idx === 0) {
-            triggerDownloadUrl(filePath);
-          } else {
-            setTimeout(() => triggerDownloadUrl(filePath), idx * 550);
-          }
-        });
       };
 
       const deleteSelectedFiles = async () => {
@@ -1851,9 +2064,75 @@ const { useState, useEffect, useRef } = React;
                       >
                         Open local file browser
                       </button>
+                      <button
+                        onClick={runDiagnostics}
+                        className="mt-2 px-3 py-1.5 rounded-lg bay-surface hover:border-[#3A4154] text-xs font-medium text-[#CBD2DF] hover:text-white flex items-center gap-1.5 transition-colors"
+                      >
+                        <Icons.Pulse className="w-3.5 h-3.5 text-[#4D8EFF]" />
+                        <span>{diagLoading ? 'Diagnosing...' : 'Test Connection & Firewall'}</span>
+                      </button>
                     </div>
                   </div>
                 </section>
+
+                {/* Connection & Firewall Troubleshooter Panel */}
+                {diagOpen && (
+                  <section className="p-5 sm:p-6 rounded-2xl panel-surface space-y-4">
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-3">
+                        <div className="w-9 h-9 rounded-xl bay-surface flex items-center justify-center text-[#4D8EFF]">
+                          <Icons.Pulse className="w-4 h-4" />
+                        </div>
+                        <div>
+                          <h3 className="text-base sm:text-sm font-semibold text-[#F4F5F7]">Connection & Firewall Troubleshooter</h3>
+                          <p className="text-xs text-[#7F8799]">Live Wi-Fi adapter, HTTP port & FTP transceiver checks</p>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <button
+                          onClick={runDiagnostics}
+                          disabled={diagLoading}
+                          className="px-3 py-1.5 rounded-lg bay-surface hover:border-[#3A4154] text-xs font-medium text-[#E5E7EB] flex items-center gap-1.5 transition-colors"
+                        >
+                          <Icons.Refresh className={`w-3.5 h-3.5 ${diagLoading ? 'animate-spin text-[#4D8EFF]' : ''}`} />
+                          <span>Re-run</span>
+                        </button>
+                        <button
+                          onClick={() => setDiagOpen(false)}
+                          className="p-1.5 rounded-lg bay-surface text-[#8E95A5] hover:text-white transition-colors"
+                          title="Close troubleshooter"
+                        >
+                          <Icons.Close className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+
+                    {diagLoading ? (
+                      <div className="py-6 text-center text-xs text-[#7F8799]">Testing local network interfaces and ports...</div>
+                    ) : diagReport?.checks ? (
+                      <div className="space-y-2.5">
+                        {diagReport.checks.map((chk) => {
+                          const badgeCls = chk.status === 'pass'
+                            ? 'bg-[#28D17C]/15 text-[#28D17C] border-[#28D17C]/30'
+                            : chk.status === 'warn'
+                              ? 'bg-[#F59E0B]/15 text-[#FBBF24] border-[#F59E0B]/30'
+                              : 'bg-[#EF4444]/15 text-[#F87171] border-[#EF4444]/30';
+                          const label = chk.status === 'pass' ? 'OK' : (chk.status === 'warn' ? 'STANDBY / CHECK' : 'ISSUE');
+                          return (
+                            <div key={chk.id} className="p-3.5 rounded-xl bay-surface space-y-1.5">
+                              <div className="flex items-center justify-between gap-2 flex-wrap">
+                                <span className="text-sm font-semibold text-[#F4F5F7]">{chk.title}</span>
+                                <span className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full border ${badgeCls}`}>{label}</span>
+                              </div>
+                              <p className="text-xs text-[#CBD2DF]">{chk.detail}</p>
+                              <p className="text-xs text-[#7F8799]">Tip: {chk.tip}</p>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ) : null}
+                  </section>
+                )}
 
                 {/* Live Telemetry Strip (Asymmetric clean metrics) */}
                 <section className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -1897,6 +2176,96 @@ const { useState, useEffect, useRef } = React;
                   </div>
                 </section>
 
+                {/* Wi-Fi Clipboard & Quick Note Sync */}
+                <section className="p-5 sm:p-6 rounded-2xl panel-surface space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-3">
+                      <div className="w-10 h-10 sm:w-9 sm:h-9 rounded-xl bay-surface flex items-center justify-center text-[#4D8EFF]">
+                        <Icons.Clipboard className="w-5 h-5 sm:w-4 sm:h-4" />
+                      </div>
+                      <div>
+                        <h3 className="text-base sm:text-sm font-semibold text-[#F4F5F7]">Wi-Fi Clipboard & Quick Link Share</h3>
+                        <p className="text-sm sm:text-xs text-[#7F8799]">Instantly beam URLs, OTPs, or notes between connected devices</p>
+                      </div>
+                    </div>
+                    {clipboardItems.length > 0 && (
+                      <button
+                        onClick={clearClipboard}
+                        className="px-3 py-1.5 rounded-lg bay-surface hover:border-[#3A4154] text-xs font-medium text-[#9BA3B4] hover:text-[#F87171] transition-colors"
+                      >
+                        Clear history
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="flex flex-col sm:flex-row gap-2.5">
+                    <input
+                      type="text"
+                      value={clipboardInput}
+                      onChange={(e) => setClipboardInput(e.target.value)}
+                      onKeyDown={(e) => { if (e.key === 'Enter' && !clipboardSending) sendClipboardText(); }}
+                      placeholder="Type or paste a URL, note, or code to share over Wi-Fi..."
+                      className="flex-1 px-3.5 py-2.5 rounded-xl recessed-well text-sm text-[#F4F5F7] placeholder-[#6B7280] focus:outline-none focus:border-[#4D8EFF]"
+                    />
+                    <div className="flex items-center gap-2">
+                      <button
+                        onClick={pasteAndSendClipboard}
+                        disabled={clipboardSending}
+                        className="px-3.5 py-2.5 rounded-xl bay-surface hover:border-[#3A4154] text-xs font-medium text-[#E5E7EB] whitespace-nowrap transition-colors"
+                      >
+                        Paste & Send
+                      </button>
+                      <button
+                        onClick={() => sendClipboardText()}
+                        disabled={clipboardSending || !clipboardInput.trim()}
+                        className="px-4 py-2.5 rounded-xl bg-[#4D8EFF] hover:bg-[#629BFF] disabled:opacity-45 text-xs font-semibold text-white whitespace-nowrap transition-colors"
+                      >
+                        {clipboardSending ? 'Sending...' : 'Send to Wi-Fi'}
+                      </button>
+                    </div>
+                  </div>
+
+                  {clipboardItems.length > 0 && (
+                    <div className="space-y-2 max-h-56 overflow-y-auto custom-scrollbar pr-1">
+                      {clipboardItems.map((item) => {
+                        const isLink = /^https?:\/\/\S+$/i.test((item.text || '').trim());
+                        return (
+                          <div key={item.id} className="p-3 rounded-xl bay-surface flex items-start justify-between gap-3">
+                            <div className="min-w-0 flex-1">
+                              {isLink ? (
+                                <a
+                                  href={item.text.trim()}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="text-sm font-mono text-[#6DA2FF] hover:underline break-all"
+                                >
+                                  {item.text}
+                                </a>
+                              ) : (
+                                <p className="text-sm text-[#F4F5F7] break-words whitespace-pre-wrap">{item.text}</p>
+                              )}
+                              <div className="text-[11px] text-[#7F8799] mt-1 flex items-center gap-2">
+                                <span>{item.sender || 'Device'}</span>
+                                <span>•</span>
+                                <span>{item.timestamp}</span>
+                              </div>
+                            </div>
+                            <button
+                              onClick={() => copyClipboardItem(item)}
+                              className="px-2.5 py-1.5 rounded-lg recessed-well hover:border-[#3A4154] text-xs font-medium text-[#CBD2DF] flex items-center gap-1.5 flex-shrink-0 transition-colors"
+                            >
+                              {clipboardCopiedId === item.id
+                                ? <Icons.Check className="w-3.5 h-3.5 text-[#28D17C]" />
+                                : <Icons.Copy className="w-3.5 h-3.5 text-[#8E95A5]" />}
+                              <span>{clipboardCopiedId === item.id ? 'Copied' : 'Copy'}</span>
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </section>
+
                 {/* Connection Instructions */}
                 <section className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div className="p-5 sm:p-6 rounded-2xl panel-surface space-y-4">
@@ -1923,6 +2292,17 @@ const { useState, useEffect, useRef } = React;
                         <span>Drives <span className="font-mono text-[#D1D6E0]">{status?.drives?.join(', ') || 'C'}</span> appear as folders for drag-and-drop transfer.</span>
                       </li>
                     </ol>
+                    {isDesktopLocalHost && (
+                      <div className="pt-1">
+                        <button
+                          onClick={() => openInNativeExplorer('self')}
+                          className="w-full sm:w-auto px-4 py-2 rounded-xl bay-surface hover:border-[#4D8EFF]/60 text-xs font-semibold text-[#F4F5F7] flex items-center justify-center gap-2 transition-colors"
+                        >
+                          <Icons.Folder className="w-4 h-4 text-[#4D8EFF]" />
+                          <span>{nativeExplorerLabel}</span>
+                        </button>
+                      </div>
+                    )}
                   </div>
 
                   <div className="p-5 sm:p-6 rounded-2xl panel-surface space-y-4">
@@ -1979,43 +2359,77 @@ const { useState, useEffect, useRef } = React;
                   </section>
                 )}
 
-                {/* Nearby MatrixWifi Devices (Mobile-to-Mobile NSD Discovery) */}
-                {peers && peers.length > 0 && (
-                  <section className="p-5 sm:p-6 rounded-2xl panel-surface">
-                    <div className="flex items-center justify-between mb-4">
-                      <div>
-                        <h3 className="text-base sm:text-sm font-semibold text-[#F4F5F7]">Nearby MatrixWifi phones</h3>
-                        <p className="text-sm sm:text-xs text-[#7F8799]">Discovered automatically on your Wi-Fi or hotspot</p>
-                      </div>
-                      <span className="text-sm sm:text-xs font-mono text-[#28D17C] px-2.5 py-1 rounded-lg recessed-well">
-                        {peers.length} found
-                      </span>
+                {/* Nearby MatrixWifi Devices (Desktop mDNS + Mobile NSD/Bonjour Radar) */}
+                <section className="p-5 sm:p-6 rounded-2xl panel-surface">
+                  <div className="flex items-center justify-between gap-3 mb-4">
+                    <div>
+                      <h3 className="text-base sm:text-sm font-semibold text-[#F4F5F7]">Nearby MatrixWifi device radar</h3>
+                      <p className="text-sm sm:text-xs text-[#7F8799]">Auto-discovers phones &amp; computers on your Wi-Fi or hotspot</p>
                     </div>
+                    <div className="flex items-center gap-2">
+                      <span className={`text-sm sm:text-xs font-mono px-2.5 py-1 rounded-lg recessed-well ${peers?.length ? 'text-[#28D17C]' : 'text-[#8E95A5]'}`}>
+                        {peers?.length || 0} found
+                      </span>
+                      <button
+                        onClick={() => refreshPeers(true)}
+                        className="px-3 py-1.5 rounded-lg bay-surface hover:border-[#3A4154] text-xs font-medium text-[#E5E7EB] flex items-center gap-1.5 transition-colors"
+                      >
+                        <Icons.Refresh className="w-3.5 h-3.5 text-[#4D8EFF]" />
+                        <span>Scan</span>
+                      </button>
+                    </div>
+                  </div>
+                  {peers && peers.length > 0 ? (
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       {peers.map((peer, idx) => (
-                        <div key={idx} className="p-4 rounded-xl bay-surface flex items-center justify-between gap-3">
+                        <div key={idx} className="p-4 rounded-xl bay-surface flex items-center justify-between gap-3 flex-wrap">
                           <div className="flex items-center gap-3 min-w-0">
                             <div className="w-10 h-10 sm:w-9 sm:h-9 rounded-lg recessed-well flex items-center justify-center text-[#4D8EFF] flex-shrink-0">
-                              <Icons.Phone className="w-5 h-5 sm:w-4 sm:h-4" />
+                              {renderDeviceIcon(peer.platform, peer.name, 'w-5 h-5 sm:w-4 sm:h-4')}
                             </div>
                             <div className="min-w-0">
                               <div className="text-[15px] sm:text-sm font-semibold text-[#F4F5F7] truncate">{peer.name}</div>
                               <div className="text-[13px] sm:text-xs font-mono text-[#7F8799] truncate">{peer.host}:{peer.port}</div>
                             </div>
                           </div>
-                          <a
-                            href={peer.webUrl}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="px-3.5 py-2 sm:px-3 sm:py-1.5 rounded-lg bg-[#4D8EFF] hover:bg-[#629BFF] text-sm sm:text-xs font-semibold text-white whitespace-nowrap transition-colors"
-                          >
-                            Open phone
-                          </a>
+                          <div className="flex items-center gap-2">
+                            <button
+                              onClick={() => {
+                                const cfg = {
+                                  name: peer.name,
+                                  protocol: 'ftp',
+                                  host: peer.host,
+                                  port: peer.port || 2121,
+                                  user: 'anonymous',
+                                  password: '',
+                                  icon: peer.platform === 'ios' || peer.platform === 'android' ? 'phone' : 'laptop'
+                                };
+                                setClientForm(cfg);
+                                setActiveTab('client');
+                                connectFtpClient(cfg);
+                              }}
+                              className="px-3 py-1.5 rounded-lg bay-surface hover:border-[#4D8EFF] text-xs font-semibold text-[#6DA2FF] hover:text-white whitespace-nowrap transition-colors"
+                            >
+                              Connect FTP
+                            </button>
+                            <a
+                              href={peer.webUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="px-3 py-1.5 rounded-lg bg-[#4D8EFF] hover:bg-[#629BFF] text-xs font-semibold text-white whitespace-nowrap transition-colors"
+                            >
+                              Open Web
+                            </a>
+                          </div>
                         </div>
                       ))}
                     </div>
-                  </section>
-                )}
+                  ) : (
+                    <div className="p-3.5 rounded-xl recessed-well text-xs text-[#7F8799] flex flex-wrap items-center justify-between gap-2">
+                      <span>No other MatrixWifi instances detected yet. Start the server on another phone or computer on this Wi-Fi and click Scan.</span>
+                    </div>
+                  )}
+                </section>
               </div>
             )}
 
@@ -2394,7 +2808,11 @@ const { useState, useEffect, useRef } = React;
                             className="px-3.5 py-2 sm:px-3 sm:py-1.5 rounded-lg bg-[#4D8EFF] hover:bg-[#629BFF] text-sm sm:text-xs font-semibold text-white flex items-center gap-1.5 whitespace-nowrap transition-colors"
                           >
                             <Icons.Download className="w-4 h-4 sm:w-3.5 sm:h-3.5 flex-shrink-0" />
-                            <span>Download ({selectedFiles.length})</span>
+                            <span>
+                              {selectedFiles.length > 1 || selectedFiles.some(p => files.find(f => f.path === p)?.isDirectory)
+                                ? `Download ZIP (${selectedFiles.length})`
+                                : `Download (${selectedFiles.length})`}
+                            </span>
                           </button>
                           <button
                             onClick={deleteSelectedFiles}
@@ -2837,20 +3255,36 @@ const { useState, useEffect, useRef } = React;
                     </div>
                   )}
 
-                  {/* Nearby Auto-Discovered Phones + Saved Profiles */}
-                  {(peers.length > 0 || clientProfiles.length > 0) && (
+                  {/* Reconnect Last Peer + Nearby Auto-Discovered Devices + Saved Profiles */}
+                  {(lastPeer?.host || peers.length > 0 || clientProfiles.length > 0) && (
                     <div className="flex flex-wrap items-center gap-2 pt-1">
+                      {!clientStatus.connected && lastPeer?.host && (
+                        <button
+                          onClick={() => {
+                            const cfg = { ...clientForm, ...lastPeer };
+                            setClientForm(cfg);
+                            connectFtpClient(cfg);
+                          }}
+                          disabled={clientConnecting}
+                          className="px-3 py-1.5 rounded-xl bg-[#28D17C]/15 border border-[#28D17C]/40 text-xs font-semibold text-[#28D17C] hover:bg-[#28D17C]/25 flex items-center gap-1.5 transition-colors disabled:opacity-50"
+                          title={`Reconnect to last device (${lastPeer.host}:${lastPeer.port})`}
+                        >
+                          <Icons.Refresh className="w-3.5 h-3.5" />
+                          <span>Reconnect: {lastPeer.name || lastPeer.host} ({lastPeer.port})</span>
+                        </button>
+                      )}
                       {peers.map((peer, idx) => (
                         <button
                           key={`peer-${idx}`}
                           onClick={() => {
-                            const cfg = { name: peer.name, protocol: 'ftp', host: peer.host, port: peer.port, user: 'anonymous', password: '' };
+                            const icon = (peer.platform === 'ios' || peer.platform === 'android') ? 'phone' : 'laptop';
+                            const cfg = { name: peer.name, protocol: 'ftp', host: peer.host, port: peer.port, user: 'anonymous', password: '', icon };
                             setClientForm(cfg);
                             connectFtpClient(cfg);
                           }}
                           className="px-3 py-1.5 rounded-xl bg-[#4D8EFF]/15 border border-[#4D8EFF]/40 text-xs font-medium text-[#6DA2FF] hover:text-white flex items-center gap-1.5 transition-colors"
                         >
-                          <Icons.Phone className="w-3.5 h-3.5" />
+                          {renderDeviceIcon(peer.platform, peer.name, 'w-3.5 h-3.5')}
                           <span>{peer.name} ({peer.host})</span>
                         </button>
                       ))}
@@ -2863,6 +3297,9 @@ const { useState, useEffect, useRef } = React;
                             }}
                             className="px-3 py-1.5 text-xs font-medium text-[#E5E7EB] hover:text-[#6DA2FF] flex items-center gap-1.5 transition-colors"
                           >
+                            <span className="text-[#4D8EFF]">
+                              {renderDeviceIcon(prof.icon, prof.name, 'w-3.5 h-3.5')}
+                            </span>
                             <span className="font-mono text-[10px] uppercase px-1.5 py-0.5 rounded bg-[#0B0C10] text-[#6DA2FF]">
                               {prof.protocol}
                             </span>
@@ -2882,16 +3319,28 @@ const { useState, useEffect, useRef } = React;
 
                   {/* Connection Inputs */}
                   <div className="grid grid-cols-2 sm:grid-cols-6 lg:grid-cols-12 gap-3 sm:gap-2.5 items-end">
-                    <div className="col-span-1 sm:col-span-2 lg:col-span-2">
-                      <label className="block text-sm sm:text-[11px] font-medium text-[#8E95A5] mb-1">Protocol</label>
-                      <select
-                        value={clientForm.protocol}
-                        onChange={(e) => setClientForm({ ...clientForm, protocol: e.target.value })}
-                        className="w-full recessed-well rounded-xl px-3 py-2.5 sm:py-2 text-[15px] sm:text-xs text-[#F4F5F7] focus:outline-none focus:border-[#4D8EFF]"
-                      >
-                        <option value="ftp" className="bg-[#12141A]">FTP (Standard)</option>
-                        <option value="ftps" className="bg-[#12141A]">FTPS (TLS)</option>
-                      </select>
+                    <div className="col-span-2 sm:col-span-3 lg:col-span-2">
+                      <label className="block text-sm sm:text-[11px] font-medium text-[#8E95A5] mb-1">Device &amp; Protocol</label>
+                      <div className="flex gap-1.5">
+                        <select
+                          value={clientForm.icon || 'laptop'}
+                          onChange={(e) => setClientForm({ ...clientForm, icon: e.target.value })}
+                          className="recessed-well rounded-xl px-2 py-2.5 sm:py-2 text-[15px] sm:text-xs text-[#F4F5F7] focus:outline-none focus:border-[#4D8EFF]"
+                          title="Device Icon"
+                        >
+                          <option value="laptop" className="bg-[#12141A]">Laptop</option>
+                          <option value="phone" className="bg-[#12141A]">Phone</option>
+                          <option value="server" className="bg-[#12141A]">Server</option>
+                        </select>
+                        <select
+                          value={clientForm.protocol}
+                          onChange={(e) => setClientForm({ ...clientForm, protocol: e.target.value })}
+                          className="flex-1 recessed-well rounded-xl px-2.5 py-2.5 sm:py-2 text-[15px] sm:text-xs text-[#F4F5F7] focus:outline-none focus:border-[#4D8EFF]"
+                        >
+                          <option value="ftp" className="bg-[#12141A]">FTP</option>
+                          <option value="ftps" className="bg-[#12141A]">FTPS</option>
+                        </select>
+                      </div>
                     </div>
                     <div className="col-span-1 sm:col-span-2 lg:col-span-3">
                       <label className="block text-sm sm:text-[11px] font-medium text-[#8E95A5] mb-1">Host IP</label>
@@ -3224,6 +3673,16 @@ const { useState, useEffect, useRef } = React;
 
                         {clientStatus.connected && (
                           <div className="flex items-center gap-1.5">
+                            {isDesktopLocalHost && (
+                              <button
+                                onClick={() => openInNativeExplorer('remote')}
+                                className="px-2.5 py-1.5 sm:px-2 sm:py-1 rounded-lg bay-surface hover:border-[#4D8EFF] text-[13px] sm:text-[11px] text-[#6DA2FF] hover:text-white flex items-center gap-1 transition-colors"
+                                title={nativeExplorerLabel}
+                              >
+                                <Icons.Folder className="w-3.5 h-3.5" />
+                                <span className="hidden sm:inline">{status?.platform === 'darwin' ? 'Finder' : 'Explorer'}</span>
+                              </button>
+                            )}
                             <button
                               onClick={() => setShowHiddenFiles(v => !v)}
                               className={`px-2.5 py-1.5 sm:px-2 sm:py-1 rounded-lg text-[13px] sm:text-[11px] transition-colors ${

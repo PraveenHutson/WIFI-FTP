@@ -53,6 +53,8 @@ final class FtpClientManager {
         let id = (profile["id"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "prof_\(Int(Date().timeIntervalSince1970 * 1000))"
         let name = ((profile["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 } ?? (host.isEmpty ? "Remote Server" : host)
         let password = profile["password"] as? String ?? ""
+        let rawIcon = profile["icon"] as? String ?? "laptop"
+        let icon = ["phone", "laptop", "server"].contains(rawIcon) ? rawIcon : "laptop"
 
         let entry: [String: Any] = [
             "id": id,
@@ -61,7 +63,8 @@ final class FtpClientManager {
             "host": host,
             "port": port,
             "user": user,
-            "password": password
+            "password": password,
+            "icon": icon
         ]
 
         if let idx = list.firstIndex(where: {

@@ -35,7 +35,8 @@ class FtpClientManager {
       host: (profile.host || '').trim(),
       port: parseInt(profile.port, 10) || 2121,
       user: (profile.user || 'anonymous').trim(),
-      password: profile.password || ''
+      password: profile.password || '',
+      icon: ['phone', 'laptop', 'server'].includes(profile.icon) ? profile.icon : 'laptop'
     };
     const idx = list.findIndex(p => p.id === entry.id || (p.host === entry.host && p.port === entry.port && p.user === entry.user));
     if (idx >= 0) {

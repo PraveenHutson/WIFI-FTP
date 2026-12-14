@@ -70,6 +70,8 @@ class KotlinFtpClient(private val context: Context) {
         val pPass = profile.optString("password", "")
         val pProto = if (profile.optString("protocol", "ftp") == "ftps") "ftps" else "ftp"
         val pName = profile.optString("name", pHost).trim().ifBlank { pHost }
+        val rawIcon = profile.optString("icon", "laptop")
+        val pIcon = if (rawIcon in listOf("phone", "laptop", "server")) rawIcon else "laptop"
 
         val entry = JSONObject().apply {
             put("id", id)
@@ -79,6 +81,7 @@ class KotlinFtpClient(private val context: Context) {
             put("port", pPort)
             put("user", pUser)
             put("password", pPass)
+            put("icon", pIcon)
         }
 
         val updated = JSONArray()

@@ -17,6 +17,7 @@ final class WebServer: NSObject, FtpServerDelegate {
     private var sseFds: [Int32] = []
     private var recentLogs: [[String: Any]] = []
     private var discoveredPeers: [DiscoveredPeer] = []
+    private var clipboardItems: [[String: Any]] = []
 
     var onServerRunningChanged: ((Bool, Int) -> Void)?
 
@@ -360,6 +361,59 @@ final class WebServer: NSObject, FtpServerDelegate {
             return
         }
 
+        if pathname == "/api/clipboard" {
+            if method == "GET" {
+                stateLock.lock()
+                let items = clipboardItems
+                stateLock.unlock()
+                var resp: [String: Any] = ["items": items]
+                if let latest = items.first { resp["latest"] = latest }
+                sendJson(fd: fd, status: 200, json: resp)
+            } else if method == "POST" {
+                let body = readJsonBody()
+                let text = (body["text"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                if text.isEmpty {
+                    sendJson(fd: fd, status: 400, json: ["error": "Text cannot be empty"])
+                    return
+                }
+                let safeText = String(text.prefix(65536))
+                let isLocal = (remoteIp == "127.0.0.1" || remoteIp == "::1" || remoteIp.hasSuffix("127.0.0.1"))
+                let senderRaw = (body["sender"] as? String) ?? (isLocal ? "Host" : remoteIp)
+                let fmt = DateFormatter()
+                fmt.dateFormat = "HH:mm"
+                let item: [String: Any] = [
+                    "id": String(UUID().uuidString.prefix(12)),
+                    "text": safeText,
+                    "sender": String(senderRaw.prefix(48)),
+                    "timestamp": fmt.string(from: Date())
+                ]
+                stateLock.lock()
+                var next: [[String: Any]] = [item]
+                for existing in clipboardItems {
+                    if (existing["text"] as? String) != safeText && next.count < 15 {
+                        next.append(existing)
+                    }
+                }
+                clipboardItems = next
+                let itemsSnapshot = clipboardItems
+                stateLock.unlock()
+                broadcastSse(event: "clipboard", payload: ["item": item, "items": itemsSnapshot])
+                sendJson(fd: fd, status: 200, json: ["success": true, "item": item, "items": itemsSnapshot])
+            } else if method == "DELETE" {
+                stateLock.lock()
+                clipboardItems = []
+                stateLock.unlock()
+                broadcastSse(event: "clipboard", payload: ["items": [[String: Any]]()])
+                sendJson(fd: fd, status: 200, json: ["success": true, "items": [[String: Any]]()])
+            }
+            return
+        }
+
+        if pathname == "/api/diagnose" && method == "GET" {
+            sendJson(fd: fd, status: 200, json: buildDiagnosticsJson())
+            return
+        }
+
         if pathname == "/api/qr.svg" && method == "GET" {
             let text = params["text"] ?? "http://\(NetworkUtils.getPrimaryIp()):\(port)"
             let svg = generateQrSvg(text: text)
@@ -570,6 +624,35 @@ final class WebServer: NSObject, FtpServerDelegate {
             return
         }
 
+        if pathname == "/api/download-zip" && (method == "GET" || method == "POST") {
+            var paths: [String] = []
+            if method == "GET" {
+                let raw = params["paths"] ?? "[]"
+                if let d = raw.data(using: .utf8),
+                   let arr = try? JSONSerialization.jsonObject(with: d) as? [String] {
+                    paths = arr
+                }
+            } else {
+                let rawData = readFullBody()
+                let ct = (headers["content-type"] ?? "").lowercased()
+                if ct.contains("application/x-www-form-urlencoded"),
+                   let formStr = String(data: rawData, encoding: .utf8) {
+                    var comps = URLComponents()
+                    comps.query = formStr
+                    let payloadStr = comps.queryItems?.first(where: { $0.name == "payload" || $0.name == "paths" })?.value ?? "[]"
+                    if let d = payloadStr.data(using: .utf8),
+                       let arr = try? JSONSerialization.jsonObject(with: d) as? [String] {
+                        paths = arr
+                    }
+                } else if let obj = try? JSONSerialization.jsonObject(with: rawData) as? [String: Any],
+                          let arr = obj["paths"] as? [String] {
+                    paths = arr
+                }
+            }
+            streamZipArchive(fd: fd, paths: paths)
+            return
+        }
+
         if pathname == "/api/delete-batch" && method == "POST" {
             if ftpServer.readOnly {
                 sendJson(fd: fd, status: 403, json: ["error": "Server is read-only"])
@@ -736,6 +819,255 @@ final class WebServer: NSObject, FtpServerDelegate {
         default:
             sendJson(fd: fd, status: 404, json: ["error": "Unknown endpoint"])
         }
+    }
+
+    // MARK: - Diagnostics & Streaming ZIP
+
+    private func isPortReachable(host: String, port: Int) -> Bool {
+        guard port > 0 else { return false }
+        let sock = Darwin.socket(AF_INET, SOCK_STREAM, 0)
+        guard sock >= 0 else { return false }
+        defer { Darwin.close(sock) }
+
+        let flags = fcntl(sock, F_GETFL, 0)
+        _ = fcntl(sock, F_SETFL, flags | O_NONBLOCK)
+
+        var addr = sockaddr_in()
+        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = in_port_t(port).bigEndian
+        guard inet_pton(AF_INET, host, &addr.sin_addr) == 1 else { return false }
+
+        let res = withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { saPtr in
+                Darwin.connect(sock, saPtr, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        if res == 0 { return true }
+        if errno != EINPROGRESS { return false }
+
+        var writeSet = fd_set()
+        let word = Int(sock / 32)
+        let bit = Int32(1) << (sock % 32)
+        withUnsafeMutableBytes(of: &writeSet) { ptr in
+            let ints = ptr.bindMemory(to: Int32.self)
+            if word < ints.count { ints[word] |= bit }
+        }
+        var tv = timeval(tv_sec: 0, tv_usec: 350_000)
+        let sel = Darwin.select(sock + 1, nil, &writeSet, nil, &tv)
+        guard sel > 0 else { return false }
+        var soErr: Int32 = 0
+        var len = socklen_t(MemoryLayout<Int32>.size)
+        getsockopt(sock, SOL_SOCKET, SO_ERROR, &soErr, &len)
+        return soErr == 0
+    }
+
+    private func buildDiagnosticsJson() -> [String: Any] {
+        let ips = NetworkUtils.getNetworkIps().map { $0.address }
+        let activeIp = ips.first(where: { !$0.hasPrefix("169.254.") }) ?? ips.first
+        let webLocalOk = isPortReachable(host: "127.0.0.1", port: port)
+        let webLanOk = activeIp.map { isPortReachable(host: $0, port: port) } ?? false
+        let ftpRunning = ftpServer.isRunning()
+        let ftpPort = ftpServer.port
+        let ftpLocalOk = ftpRunning ? isPortReachable(host: "127.0.0.1", port: ftpPort) : false
+        let ftpLanOk = (ftpRunning && activeIp != nil) ? isPortReachable(host: activeIp!, port: ftpPort) : false
+
+        let checks: [[String: Any]] = [
+            [
+                "id": "wifi",
+                "title": "Local Wi-Fi / Hotspot Adapter",
+                "status": activeIp != nil ? "pass" : "fail",
+                "detail": activeIp != nil ? "Active IPv4 detected: \(activeIp!)" : "No active Wi-Fi or Personal Hotspot IPv4 address found.",
+                "tip": activeIp != nil ? "Keep both devices on the same Wi-Fi network or hotspot." : "Connect to Wi-Fi or enable Personal Hotspot, then run Diagnose again."
+            ],
+            [
+                "id": "web",
+                "title": "Web Dashboard HTTP (Port \(port))",
+                "status": (webLocalOk && (activeIp == nil || webLanOk)) ? "pass" : "warn",
+                "detail": webLocalOk ? "HTTP server active\(webLanOk && activeIp != nil ? " at http://\(activeIp!):\(port)" : "")" : "Port \(port) did not respond locally.",
+                "tip": "If remote browsers cannot open http://\(activeIp ?? "<IP>"):\(port), grant Local Network permission in iOS Settings."
+            ],
+            [
+                "id": "ftp",
+                "title": "FTP Transceiver (Port \(ftpPort))",
+                "status": !ftpRunning ? "warn" : ((ftpLocalOk && (activeIp == nil || ftpLanOk)) ? "pass" : "fail"),
+                "detail": !ftpRunning ? "Server is currently in Standby mode (not started yet)." : (ftpLocalOk ? "FTP active at ftp://\(activeIp ?? "127.0.0.1"):\(ftpPort) (PASV ready)" : "FTP port \(ftpPort) did not respond."),
+                "tip": !ftpRunning ? "Tap Start server on Server Hub before connecting from another device." : "Keep the app open in foreground during large iOS transfers."
+            ]
+        ]
+
+        let hasFail = checks.contains { ($0["status"] as? String) == "fail" }
+        let hasWarn = checks.contains { ($0["status"] as? String) == "warn" }
+        return [
+            "overall": hasFail ? "issue" : (hasWarn ? "warning" : "ok"),
+            "platform": "ios",
+            "activeIp": activeIp ?? NSNull(),
+            "interfaces": ips,
+            "webPort": port,
+            "ftpPort": ftpPort,
+            "ftpRunning": ftpRunning,
+            "checks": checks
+        ]
+    }
+
+    private static let crc32Table: [UInt32] = (0..<256).map { i -> UInt32 in
+        var c = UInt32(i)
+        for _ in 0..<8 {
+            c = (c & 1) != 0 ? (0xedb88320 ^ (c >> 1)) : (c >> 1)
+        }
+        return c
+    }
+
+    private func crc32(forFileAt path: String) -> UInt32? {
+        guard let fh = FileHandle(forReadingAtPath: path) else { return nil }
+        defer { try? fh.close() }
+        var crc: UInt32 = 0xffffffff
+        while true {
+            let chunk = fh.readData(ofLength: 65536)
+            if chunk.isEmpty { break }
+            chunk.withUnsafeBytes { ptr in
+                for b in ptr.bindMemory(to: UInt8.self) {
+                    crc = Self.crc32Table[Int((crc ^ UInt32(b)) & 0xff)] ^ (crc >> 8)
+                }
+            }
+        }
+        return crc ^ 0xffffffff
+    }
+
+    private func appendLE16(_ data: inout Data, _ v: UInt16) {
+        var le = v.littleEndian
+        withUnsafeBytes(of: &le) { data.append(contentsOf: $0) }
+    }
+
+    private func appendLE32(_ data: inout Data, _ v: UInt32) {
+        var le = v.littleEndian
+        withUnsafeBytes(of: &le) { data.append(contentsOf: $0) }
+    }
+
+    private func streamZipArchive(fd: Int32, paths: [String]) {
+        var files: [(archiveName: String, diskPath: String, size: UInt32)] = []
+        var seen = Set<String>()
+        let fm = FileManager.default
+
+        func uniqueName(_ raw: String) -> String {
+            let clean = raw.replacingOccurrences(of: "\\", with: "/").trimStart("/")
+            if seen.insert(clean).inserted { return clean }
+            let ext = (clean as NSString).pathExtension
+            let base = ext.isEmpty ? clean : (clean as NSString).deletingPathExtension
+            let dotExt = ext.isEmpty ? "" : ".\(ext)"
+            var i = 1
+            while !seen.insert("\(base) (\(i))\(dotExt)").inserted { i += 1 }
+            return "\(base) (\(i))\(dotExt)"
+        }
+
+        func walk(_ diskPath: String, _ relPrefix: String) {
+            var isDir: ObjCBool = false
+            guard fm.fileExists(atPath: diskPath, isDirectory: &isDir) else { return }
+            if isDir.boolValue {
+                let children = (try? fm.contentsOfDirectory(atPath: diskPath)) ?? []
+                for child in children {
+                    walk((diskPath as NSString).appendingPathComponent(child), "\(relPrefix)/\(child)")
+                }
+            } else {
+                let attrs = try? fm.attributesOfItem(atPath: diskPath)
+                let sz = UInt32(min(UInt64(UInt32.max), (attrs?[.size] as? UInt64) ?? 0))
+                files.append((uniqueName(relPrefix), diskPath, sz))
+            }
+        }
+
+        for p in paths where !p.isEmpty {
+            let rootName = ((p as NSString).lastPathComponent.isEmpty ? "Files" : (p as NSString).lastPathComponent)
+            walk(p, rootName)
+        }
+
+        guard !files.isEmpty else {
+            sendJson(fd: fd, status: 404, json: ["error": "No readable files found to archive"])
+            return
+        }
+
+        let hdr = (
+            "HTTP/1.1 200 OK\r\n" +
+            "Content-Type: application/zip\r\n" +
+            "Content-Disposition: attachment; filename=\"MatrixWifi-Bundle.zip\"\r\n" +
+            "Cache-Control: no-cache\r\n" +
+            "Access-Control-Allow-Origin: *\r\n" +
+            "Connection: close\r\n\r\n"
+        )
+        guard sendAll(fd: fd, data: Data(hdr.utf8)) else { return }
+
+        var offset: UInt32 = 0
+        var records: [(nameData: Data, crc: UInt32, size: UInt32, offset: UInt32)] = []
+
+        for entry in files {
+            guard let fileCrc = crc32(forFileAt: entry.diskPath),
+                  let fh = FileHandle(forReadingAtPath: entry.diskPath) else { continue }
+            let nameData = Data(entry.archiveName.utf8)
+            var lfh = Data()
+            appendLE32(&lfh, 0x04034b50)
+            appendLE16(&lfh, 20)
+            appendLE16(&lfh, 0x0800)
+            appendLE16(&lfh, 0)
+            appendLE16(&lfh, 0)
+            appendLE16(&lfh, 0x5421)
+            appendLE32(&lfh, fileCrc)
+            appendLE32(&lfh, entry.size)
+            appendLE32(&lfh, entry.size)
+            appendLE16(&lfh, UInt16(nameData.count))
+            appendLE16(&lfh, 0)
+
+            let entryOffset = offset
+            if !sendAll(fd: fd, data: lfh) || !sendAll(fd: fd, data: nameData) {
+                try? fh.close()
+                return
+            }
+            offset &+= UInt32(lfh.count + nameData.count)
+
+            while true {
+                let chunk = fh.readData(ofLength: 65536)
+                if chunk.isEmpty { break }
+                if !sendAll(fd: fd, data: chunk) {
+                    try? fh.close()
+                    return
+                }
+                offset &+= UInt32(chunk.count)
+            }
+            try? fh.close()
+            records.append((nameData, fileCrc, entry.size, entryOffset))
+        }
+
+        let cdStart = offset
+        var cdData = Data()
+        for rec in records {
+            appendLE32(&cdData, 0x02014b50)
+            appendLE16(&cdData, 20)
+            appendLE16(&cdData, 20)
+            appendLE16(&cdData, 0x0800)
+            appendLE16(&cdData, 0)
+            appendLE16(&cdData, 0)
+            appendLE16(&cdData, 0x5421)
+            appendLE32(&cdData, rec.crc)
+            appendLE32(&cdData, rec.size)
+            appendLE32(&cdData, rec.size)
+            appendLE16(&cdData, UInt16(rec.nameData.count))
+            appendLE16(&cdData, 0)
+            appendLE16(&cdData, 0)
+            appendLE16(&cdData, 0)
+            appendLE16(&cdData, 0)
+            appendLE32(&cdData, 0)
+            appendLE32(&cdData, rec.offset)
+            cdData.append(rec.nameData)
+        }
+        var eocd = Data()
+        appendLE32(&eocd, 0x06054b50)
+        appendLE16(&eocd, 0)
+        appendLE16(&eocd, 0)
+        appendLE16(&eocd, UInt16(records.count))
+        appendLE16(&eocd, UInt16(records.count))
+        appendLE32(&eocd, UInt32(cdData.count))
+        appendLE32(&eocd, cdStart)
+        appendLE16(&eocd, 0)
+        _ = sendAll(fd: fd, data: cdData)
+        _ = sendAll(fd: fd, data: eocd)
     }
 
     // MARK: - Helpers

@@ -42,19 +42,15 @@
     "mac": {
       "category": "public.app-category.utilities",
       "darkModeSupport": true,
+      "executableName": "MatrixWifi",
       "icon": "build/icon.png",
       "identity": null,
       "target": [
         {
-          "target": "dmg",
-          "arch": [
-            "universal"
-          ]
-        },
-        {
           "target": "zip",
           "arch": [
-            "universal"
+            "arm64",
+            "x64"
           ]
         }
       ],
